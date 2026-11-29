@@ -23,12 +23,19 @@ Parts of this repository are adapted from the projects below. Each is distribute
 | `plugins/daedalus-writing/skills/clarity/` | [addyosmani/clarity](https://github.com/addyosmani/clarity/tree/e27ceeff60368cf6966b4ea00a5b9b36418ee9a0) | Copyright (c) 2026 Addy Osmani |
 | `plugins/daedalus-writing/skills/natural-japanese/` | [coji/natural-japanese](https://github.com/coji/natural-japanese/tree/840bd400cbcb64c8b64d492a144da54fc05776c5) | Copyright (c) 2026 coji |
 | `plugins/daedalus-writing/skills/slop-nuki/` | [chezou/slop-nuki](https://github.com/chezou/slop-nuki/tree/1bdf627b5991f4f806069619c9bde407960feac7) | Copyright (c) 2026 Aki Ariga |
+| `plugins/daedalus-frontend/skills/{frontend-design,webapp-testing}/`, `plugins/daedalus-writing/skills/internal-comms/` | [anthropics/skills](https://github.com/anthropics/skills/tree/e4bb5d960d87126ff3b3a8af1a104b7db67560ba), corresponding skill directories, Apache-2.0 (scope/path guidance added; browser helper cleanup adapted) | Anthropic |
+| `plugins/daedalus-impeccable/` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable/tree/89dd7ea1627fa5a68fc528212293fa9e46ee8972), `plugin/`, Apache-2.0 (Daedalus naming, portable invocation/agent guidance, hook matcher, chat-only live Apply) | Paul Bakaus and contributors |
 
 The writing skills include their upstream licenses. `slop-nuki` adapts [stop-slop](https://github.com/hardikpandya/stop-slop) (MIT, Copyright (c) 2025 Hardik Pandya).
 
 `daedalus-core` depends on [mattpocock-skills](https://github.com/mattpocock/skills) (MIT, Copyright (c) 2026 Matt Pocock), which is installed from its own marketplace and is not redistributed here, apart from the adapted text listed above.
 
 The marketplace also lists [caveman](https://github.com/JuliusBrussee/caveman) (Apache-2.0 since 3.0.0, Copyright 2026 Julius Brussee) and [ponytail](https://github.com/DietrichGebert/ponytail) (MIT, Copyright (c) 2026 DietrichGebert) by pinned commit. Both are fetched from their upstream repositories at install time and are not redistributed here.
+
+The Anthropic imports include their individual `LICENSE.txt` files. The
+Impeccable package retains its `LICENSE` and upstream `NOTICE.md`; its iOS and
+Android references derive from ehmo's MIT-licensed `platform-design-skills`.
+See [the source and adaptation record](docs/upstream-skills.md).
 
 ## MIT License
 

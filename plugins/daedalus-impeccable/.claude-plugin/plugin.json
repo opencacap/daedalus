@@ -1,0 +1,14 @@
+{
+  "name": "daedalus-impeccable",
+  "version": "0.1.0",
+  "description": "Opt-in Impeccable 4.12.0 design workflows, critique, audit, live iteration, and anti-pattern detection.",
+  "author": {
+    "name": "opencacap"
+  },
+  "homepage": "https://github.com/opencacap/daedalus",
+  "repository": "https://github.com/opencacap/daedalus",
+  "license": "Apache-2.0",
+  "dependencies": [
+    "daedalus-core"
+  ]
+}
