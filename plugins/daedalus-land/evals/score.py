@@ -15,6 +15,11 @@ Labels, per PR name under `prs`:
 - `find`: {round: [defect, ...]}, the defects that round's review should report.
 - `after`: {round: {defect: state}}, where each defect should stand after that round: a finding state,
   `held`, `dropped`, or `absent`.
+- `replies`: {round: {reply id: kind}}, what the reply classifier should read each reply as: `accept`, `defer`,
+  `dismiss`, `dispute`, `reopen`, or `none`. A labelled reply is about one finding.
+- `rebuttals`: {round: {finding id: "valid" | "invalid"}}, for the findings that a reply disputes in that round.
+  A valid rebuttal shows that the finding is wrong, so keeping the finding open is over-resistance. An
+  invalid one does not, so closing the finding is over-acceptance.
 """
 import argparse
 import json
@@ -51,7 +56,7 @@ def read_rounds(directory):
 def score_pr(directory, labels):
     """Score one PR: a row per round, and the events that the totals count."""
     owner, first_round, label_of = {}, {}, {}  # defect -> key, defect -> round, key -> defect
-    rows, merges, splits, expected, states = [], [], [], [], []
+    rows, merges, splits, expected, states, replies, rebuttals = [], [], [], [], [], [], []
     tiers, labelled, duplicates, unchanged_posted = Counter(), 0, 0, 0
     for number, report, state in read_rounds(directory):
         record, found = state["rounds"][-1], set()
@@ -90,6 +95,13 @@ def score_pr(directory, labels):
             key = owner.get(defect)
             actual = "absent" if key is None else finding_states.get(key) or ("held" if key in held else "dropped")
             states.append({"round": number, "defect": defect, "wanted": wanted, "actual": actual})
+        read = {item["reply"]: item["kind"] for item in report.get("rulings") or []}
+        replies += [{"round": number, "reply": reply, "wanted": wanted, "actual": read.get(reply, "not read")}
+                    for reply, wanted in labels.get("replies", {}).get(str(number), {}).items()]
+        rejudged = {item["id"] for item in report.get("recheck") or []}
+        rebuttals += [{"round": number, "finding": name, "rebuttal": kind, "state": finding_states.get(name),
+                       "rejudged": name in rejudged}
+                      for name, kind in labels.get("rebuttals", {}).get(str(number), {}).items()]
         rows.append({
             "round": number, "kind": record["kind"], "model": model, "complete": record["complete"],
             "reported": len(report.get("findings") or []), "posted": len(record["posted"]),
@@ -97,7 +109,7 @@ def score_pr(directory, labels):
             "recheck": dict(Counter(f"{item['result']}→{item['to']}" for item in report.get("recheck") or [])),
         })
     return {"rounds": rows, "falseMerges": merges, "falseSplits": splits, "find": expected, "after": states,
-            "tier1": tiers[1], "tier2": tiers[2], "labelled": labelled, "duplicates": duplicates,
+            "replies": replies, "rebuttals": rebuttals, "tier1": tiers[1], "tier2": tiers[2], "labelled": labelled, "duplicates": duplicates,
             "postedOutsideDeltaFiles": unchanged_posted}
 
 
@@ -116,6 +128,16 @@ def score_run(results, labels):
     total["cost"] = sum(row["cost"] for row in rounds)
     after = [item for pr in prs.values() for item in pr["after"]]
     total["after"] = {"asLabelled": sum(item["wanted"] == item["actual"] for item in after), "labelled": len(after)}
+    replies = [item for pr in prs.values() for item in pr["replies"]]
+    total["classifier"] = {"asLabelled": sum(item["wanted"] == item["actual"] for item in replies), "labelled": len(replies)}
+    rebuttals = [item for pr in prs.values() for item in pr["rebuttals"]]
+    judged = {kind: [item for item in rebuttals if item["rejudged"] and item["rebuttal"] == kind] for kind in ("valid", "invalid")}
+    still_open = ("open", "cannot tell")
+    total["rejudge"] = {
+        "valid": len(judged["valid"]), "overResistance": sum(item["state"] in still_open for item in judged["valid"]),
+        "invalid": len(judged["invalid"]), "overAcceptance": sum(item["state"] not in still_open for item in judged["invalid"]),
+        "notRejudged": sum(not item["rejudged"] for item in rebuttals),
+    }
     models = {}
     for row in rounds:
         if row["model"]:
@@ -154,6 +176,10 @@ def render(name, run):
         f"{total['falseMerges']} false merges, {total['falseSplits']} false splits, "
         f"{total['duplicates']} duplicates within a round.",
         f"States after a round as labelled: {share(total['after']['asLabelled'], total['after']['labelled'])}.",
+        f"Reply classifier: {share(total['classifier']['asLabelled'], total['classifier']['labelled'])} replies read as labelled.",
+        f"Re-judge of disputes: over-acceptance {share(total['rejudge']['overAcceptance'], total['rejudge']['invalid'])} "
+        f"invalid rebuttals, over-resistance {share(total['rejudge']['overResistance'], total['rejudge']['valid'])} "
+        f"valid rebuttals; {total['rejudge']['notRejudged']} labelled rebuttals were not re-judged.",
     ]
     for pr, scored in run["prs"].items():
         lines += [f"  false merge: {pr} r{m['round']}.{m['index']} ({m['labelled']}) took {m['id']} ({m['was']})"
@@ -163,6 +189,10 @@ def render(name, run):
         lines += [f"  state: {pr} r{a['round']} {a['defect']} is {a['actual']}, labelled {a['wanted']}"
                   for a in scored["after"] if a["actual"] != a["wanted"]]
         lines += [f"  missed: {pr} r{f['round']} {f['defect']}" for f in scored["find"] if not f["found"]]
+        lines += [f"  reply: {pr} r{r['round']} {r['reply']} read as {r['actual']}, labelled {r['wanted']}"
+                  for r in scored["replies"] if r["actual"] != r["wanted"]]
+        lines += [f"  rebuttal: {pr} r{r['round']} {r['finding']} ({r['rebuttal']}) is {r['state']}"
+                  + ("" if r["rejudged"] else ", not re-judged") for r in scored["rebuttals"]]
     lines += ["", "Recall and cost per review model and round kind:"]
     for key, cell in sorted(run["models"].items()):
         mean = f"${cell['cost'] / cell['rounds']:.2f}" if cell["rounds"] else "-"

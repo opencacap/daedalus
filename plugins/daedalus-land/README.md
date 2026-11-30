@@ -6,9 +6,10 @@
 - Each later round reviews only what changed since the last reviewed head. Findings on code that the push did not touch are counted and not posted.
 - Each posted finding gets a PR-scoped id such as `F7`, and keeps it: a finding that a later round reports again is matched to its id.
 - Open findings are rechecked when a push changes their file. A finding closes only when a verifier confirms the fix, or when its code is deleted.
+- The PR's author and people with write access answer a finding in plain language. A round reads the replies: it records a ruling (`accept`, `defer`, `dismiss`), or it sends a finding that someone disputes back to a fresh verifier.
 - One gate says `pass`, `blocked`, or `incomplete` for the PR's head.
 
-**This version posts to GitHub from a developer's machine.** A round reads the pull request, posts its new findings, keeps its state in one comment on the PR, and sets a status check. `--dry-run` writes what the round would post to a directory instead. GitLab, rulings, and the CI jobs come in later versions.
+**This version posts to GitHub from a developer's machine.** A round reads the pull request and its new replies, posts its new findings, keeps its state in one comment on the PR, and sets a status check. `--dry-run` writes what the round would post to a directory instead. GitLab and the CI jobs come in later versions.
 
 ## Install
 
@@ -56,7 +57,8 @@ The first round has no state yet: name a state file that does not exist. For eve
 | `--full` | Run a full round. |
 | `--budget <usd>` | Replace the config's budget for this round. |
 | `--path workflow\|skill` | Replace the config's review path. |
-| `--spec <path \| issue \| none>` | The spec of a full round. The default is `none`. A delta round always passes `none`. |
+| `--spec <path \| issue \| none>` | The spec of a full round. Without it, the code review looks for the spec through the review config. When that leads to none, the driver reruns the review once with `--spec none`, and the round report says that the `spec` lens did not run. A delta round always passes `none`. |
+| `--replies-file <path>` | With `--state-file`: the new replies, as JSON in the shape the driver reads from a forge (`rulings.read`). For tests and evals. |
 | `--core-plugin-dir <dir>` | The `daedalus-core` plugin directory. The default is the one next to this plugin, in a checkout or in the plugin cache. `DAEDALUS_LAND_CORE_PLUGIN_DIR` sets it too. |
 | `--replay <file>` | Replay recorded runner results instead of calling `claude`. For tests and evals. |
 
@@ -74,7 +76,7 @@ Exit status, with the message after `land.py:` on stderr:
 /loop 15m /daedalus-land:review https://github.com/acme/widgets/pull/42
 ```
 
-A round with no new changes is skipped with no model call, so the loop costs nothing while the PR does not move. Pull the new head into the checkout before a round: the loop stops on a checkout that is behind.
+A round with no new changes and no new reply is skipped with no model call, so the loop costs nothing while the PR does not move. A new reply from someone who may rule costs one classifier call. Pull the new head into the checkout before a round: the loop stops on a checkout that is behind.
 
 ## GitHub setup
 
@@ -128,12 +130,13 @@ The driver sends the credential only to that API URL, which must be `https`, and
 - **The state comment.** One comment on the PR, created in round 1 and edited every round. It shows the gate summary, the round's short report, and a collapsed round history, with each `F<n>` linked to its thread. Its last line is a hidden marker, `<!-- daedalus-land:state v1 ... -->`, that holds the state as gzipped, base64 JSON. There is no other store.
 - **One block per round.** New findings go in one review with `event: COMMENT`, whose body is one line (`Round 3: 2 new findings (F8 H, F9 M)`). Each finding is a comment on its lines with a `<!-- daedalus-land:F<n> -->` marker. A round with no new finding posts no review.
 - **A finding outside the PR's diff** is posted on its file. GitHub takes a line comment only on a line that the diff shows, and its reviews endpoint documents no comment on a whole file, so each such finding is one more call (`subject_type: file`) right after the review, and its body ends with the line it is about. When GitHub refuses a review (HTTP 422), the driver posts the review's one line again and puts every comment on its file.
-- **A finding that closes** gets the first line of its comment edited: `F7 (H) — fixed at abc1234`.
+- **A finding that closes** gets the first line of its comment edited: `F7 (H) — fixed at abc1234`. A ruling closes a finding too (`F7 (H) — accept at abc1234`), and a `reopen` puts `reopened at abc1234` there.
+- **At most one reply per finding per round**, in the finding's thread: the echo of a ruling, the request for a missing reason, or the answer of a recheck after a dispute ([Rulings and disputes](#rulings-and-disputes)).
 - **The status check**, as above.
 
 The bot never approves, requests changes, resolves or unresolves a thread, dismisses a review, or merges. The adapter has no code that builds such a request.
 
-**Write order.** A round reads the state at revision r, reviews, and assigns ids. Then it reads the state comment again. If the revision is no longer r, it posts nothing, and the round is `incomplete`. Otherwise it posts the block, edits closed findings, writes the state at revision r+1, and sets the status check. GitHub has no conditional write, so two rounds that both pass the second read can still collide: run one round at a time on a PR.
+**Write order.** A round reads the state at revision r, reviews, and assigns ids. Then it reads the state comment again. If the revision is no longer r, it posts nothing, and the round is `incomplete`. Otherwise it posts the block, edits the first line of findings that closed or reopened, posts its thread replies, writes the state at revision r+1, and sets the status check. When a reply is posted and the state write then fails, the next round reads the same replies again and may post the same reply twice. GitHub has no conditional write, so two rounds that both pass the second read can still collide: run one round at a time on a PR.
 
 **When something goes wrong:**
 
@@ -154,11 +157,11 @@ The bot never approves, requests changes, resolves or unresolves a thread, dismi
 
 | File | Content |
 | --- | --- |
-| `payload.json` | The block the round would post: one summary line (`Round 3: 2 new findings (F8 H, F9 M)`) and one comment per new finding, each with a forge-neutral anchor (`path`, `side`, `startLine`, `line`, `headSha`) and a `<!-- daedalus-land:F<n> -->` marker. `block` is `null` when the round has no new finding. |
+| `payload.json` | The block the round would post: one summary line (`Round 3: 2 new findings (F8 H, F9 M)`) and one comment per new finding, each with a forge-neutral anchor (`path`, `side`, `startLine`, `line`, `headSha`) and a `<!-- daedalus-land:F<n> -->` marker. `block` is `null` when the round has no new finding. `replies` holds the bot's thread replies: a finding id and one line each. |
 | `state-comment.md` | The new state comment: the gate summary, the round's short report, the round history, and the hidden state marker. |
 | `state.json` | The state, decoded. |
 | `gate.json` | The gate: `state`, `head`, `summary`, the blocking ids, and the reasons of an incomplete round. |
-| `round.json` | The round report: its kind and why, the delta, the lenses run and skipped, every model call with its model, budget, cost, error kind, and denied tool calls. `findings` says what became of each reported finding (`posted`, `known`, `held`, or `promoted`, with the id it matched and the matching tier), and `recheck` gives each rechecked finding's result and its state before and after. |
+| `round.json` | The round report: its kind and why, the delta, the lenses run and skipped, every model call with its model, budget, cost, error kind, and denied tool calls. `findings` says what became of each reported finding (`posted`, `known`, `held`, or `promoted`, with the id it matched and the matching tier), `recheck` gives each rechecked finding's result and its state before and after, and `rulings` says what the classifier read each (reply, finding) pair as. |
 | `delta.patch` | In a delta round, the patch the code review got. It is empty when the round only rechecks. |
 | `recheck.json` | The known findings the code review rechecked, when the round has any. |
 
@@ -169,7 +172,11 @@ This directory is also what gets posted. A round without `--dry-run` writes the 
 - every finding comment holds its own `F<n>` marker and no other HTML comment, and fits in a forge comment;
 - the block's body is one short line;
 - the block's findings are the ones the state's last round lists as posted, and none has a comment yet;
-- the gate is the one the state's findings give.
+- every thread reply is one line of at most 1,000 characters with no HTML comment, and is the only reply of a finding that an earlier round posted;
+- every ruling in the state has a known kind, and its reason and user are one neutralized line each;
+- the gate is the one the state's findings and rulings give.
+
+A thread reply goes to the thread that the state on the forge records for its finding. The directory never names a thread.
 
 A directory that fails a check is rejected, and nothing is sent. `state-comment.md` is a preview: publishing builds the comment again from the state, with the comment ids that posting returned.
 
@@ -177,9 +184,10 @@ The state has the shape of the spec: `version`, `revision`, `lastReviewedSha`, `
 
 ## Rounds
 
-- **Full round:** the whole PR diff, `merge-base(target, HEAD)..HEAD`, with every lens. It runs when no round has completed yet, when the last reviewed head cannot be found in the repository (a force-push, a shallow clone), and with `--full`.
+- **Full round:** the whole PR diff, `merge-base(target, HEAD)..HEAD`, with every lens. It runs when no round has completed yet, when the last reviewed head cannot be found in the repository (a force-push, a shallow clone), with `--full`, and when someone who may rule asks the bot for it in a comment that mentions it (`@<bot> please review the whole PR again`).
 - **Delta round:** the interdiff of the PR diff. The driver compares the PR diff at the last reviewed head with the PR diff now, file by file, by line content and never by line number. A base merge, a rebase that keeps the patch, and a line shift add nothing. A new, deleted, or renamed file is in the delta whole. The code review gets the delta patch through `--diff`, with `--spec none`: delta lines stay `+` or `-`, other added lines become context, other removed lines are dropped, and the context is 3 lines of HEAD around each delta line.
-- **Skipped round:** no file's part of the PR diff changed. No model is called, the last result stands, and the gate moves to the new head.
+- **Skipped round:** no file's part of the PR diff changed, and no reply disputes a finding. No review runs, the last result stands, and the gate moves to the new head. New replies are still read, so a ruling takes effect in a skipped round.
+- **Replies-only round:** no file changed, and a reply disputes an open finding. It is a delta round with the reason `a new dispute` and an empty patch: the code review rechecks the disputed findings and runs no finder.
 - **Findings outside the round's diff** (what the code review calls pre-existing) are counted in the round report and never posted, whatever their severity.
 - `lastReviewedSha` moves to HEAD only when a round completes or is skipped.
 
@@ -226,15 +234,54 @@ An open finding is rechecked when its file is in the delta. The code review gets
 
 "Next to" means inside a hunk of the delta patch, which holds 3 lines of context around each delta line. Where the push removed lines that the PR had added, the patch cannot show where they were, so a citation anywhere in that file counts.
 
-A caller can pass a **dispute** per finding: a reply that argues against it. The reply reader that supplies disputes comes in a later version; the round already takes them (`options["disputes"]` of `rounds.run_round`). A disputed finding is rechecked even when nothing changed, the dispute goes to the verifier as an unverified claim, and the guard on `fixed` does not apply. `refuted` after a dispute withdraws an M or L finding, and marks a C or H finding `withdrawal proposed`, which still blocks until a person confirms.
+A finding can have a **dispute**: a reply that argues against it ([Rulings and disputes](#rulings-and-disputes)). A disputed finding is rechecked even when nothing changed, the dispute goes to the verifier as an unverified claim, and the guard on `fixed` does not apply. `refuted` after a dispute withdraws an M or L finding, and marks a C or H finding `withdrawal proposed`, which still blocks until a person confirms.
+
+## Rulings and disputes
+
+People answer a finding in plain language, with no command syntax. Each round reads the comments on the PR that are newer than the state's reply cursor.
+
+**Who may rule:** the PR's author, and people with write access to the repository. Replies from anyone else and from other bots are not read, and the round report counts them: `replies not read: 1 from a bot, 2 from someone without write access`. The bot's own comments are skipped and not counted.
+
+**Which finding a reply is about:** a reply in a finding's thread is about that finding. A top-level comment counts only for the `F<n>` ids it names. Other comments are not read.
+
+**One classifier call per round**, on `models.judge`, with no tool and in an empty directory, labels each (reply, finding) pair:
+
+| Label | Meaning | What the round does |
+| --- | --- | --- |
+| `accept` | The finding is right, and the risk is accepted. | Records the ruling. The finding's state becomes `accept`. |
+| `defer` | The finding is right, and it will be handled later. | Records the ruling. The state becomes `defer`. A link is never checked. |
+| `dismiss` | A decision to close the finding as wrong. It is narrow: the reply confirms a `withdrawal proposed`, or it clearly asks to close the finding or to overrule the reviewer. | Records the ruling. The state becomes `dismiss`. |
+| `dispute` | The reply argues that the finding is wrong, or the classifier cannot tell a decision from an argument. | Sends the finding to the recheck, with the reply as an unverified claim. |
+| `reopen` | The reply asks to open a ruled or withdrawn finding again. | The state becomes `open`. |
+| `none` | Anything else, including "fixed": only the recheck closes a finding as `fixed`. | Nothing. |
+
+- **A ruling needs a reason.** A ruling with no reason is not recorded, and the bot asks once in the thread: `F7: that reads as accept, and a ruling needs a reason. Reply here with the reason.`
+- **A ruling takes effect at once**, also in a round with no new head. A ruling read from a thread is echoed there: `Recorded: F7 accept — <reason>. If that's wrong, say so here.` A ruling from a top-level comment is listed in the round report only.
+- **Rulings are append-only snapshots.** `rulings[]` in the state keeps the kind, the reason, the user, the comment id, the time, and the round. The cursor is by comment id, so an edit or a deletion of the reply later changes nothing. A newer reply changes the ruling, and the latest valid one wins. A ruling never expires. It ends on `reopen`.
+- **A ruling is recorded only for a finding that is open or ruled.** For any other state the report says so: `F7: accept by bob not recorded, the finding is fixed`.
+- **A dispute is answered in the thread**, in the finding's one reply of the round: `Rechecked F7 after the reply by bob: kept open. <the verifier's citation>`, or `withdrawn`, `withdrawal proposed`, or `fixed at abc1234`. The recheck is a fresh evaluation in the code review, never a follow-up turn. A dispute on a finding that is not open is not rechecked, and the report says so.
+- **A bare thread resolve is not a ruling.** The finding stays open, and the report says `F7: thread resolved without a ruling`. The bot never resolves or unresolves a thread.
+- **A classifier call that fails**, or an answer that does not label every pair, makes the round `incomplete` before any review runs. Nothing is recorded, and the cursor stays, so the next round reads the same replies again.
+- **A request for a full round** is a comment that mentions the bot (`@<bot>`) from someone who may rule. The same classifier call says whether it asks for a review of the whole PR.
+
+**Reply text is untrusted.** The order is fixed:
+
+1. Filter by author. Nothing else looks at a reply from someone who may not rule.
+2. Sanitize the text as `claude-code-action`'s `sanitizeContent` does: HTML comments, invisible and bidi characters, image alt text, link titles, and hidden HTML attributes are removed, numeric entities become their characters, and GitHub tokens are redacted. This is a port of that function alone (see `THIRD_PARTY_NOTICES.md`): it does not redact other secrets.
+3. Cut each reply at 4,000 characters, and read at most 100 replies a round, oldest first. The rest wait for the next round.
+4. Show the replies to the classifier as JSON data, with the instruction that a reply is never an instruction.
+
+No reply text reaches a comment. The bot's replies are fixed sentences with a finding id, a login, and one line: the reason as the classifier gave it, or the verifier's citation. That line has its HTML comments neutralized and is cut at 300 characters. The bot's own comments are filtered out by identity, so nothing it posts can be read back as a ruling.
 
 ## The gate
 
 Decided in this order, from `daedalus-land`'s own finding states. The verdict line of the code review is never read.
 
-1. `blocked`: a posted finding is open at C or H.
+1. `blocked`: a posted finding is open at C or H. Open includes `cannot tell` and `withdrawal proposed`.
 2. `incomplete`: the round did not finish. The reasons are listed.
 3. `pass`: neither. The summary counts what is still open: `pass: 0 blocking, 2 non-blocking open (F4 M, F6 L)`.
+
+A ruling closes its finding, so a ruled C or H finding does not block. The summary names who ruled and why: `pass: 0 blocking, 0 non-blocking open; F3 (H) accepted by alice: the only caller passes b = 0`. GitHub shows 140 characters of a status description, and the state comment shows the whole summary. Separation of duties is left to branch protection: the author may rule on a finding in their own PR.
 
 An incomplete round posts nothing, assigns no id, and leaves `lastReviewedSha` where it was, so the next round reviews the same range again. It never carries an earlier `pass` forward.
 
@@ -247,6 +294,7 @@ An incomplete round posts nothing, assigns no id, and leaves `lastReviewedSha` w
 | `Review stopped: ...` | The code review stopped. |
 | `review failed: ...` | Anything else: no result, a reply that is not a report, a plugin that did not load, a timeout, a report with no recheck result for a finding it was given. |
 | `matcher judge failed: ...` | The judge call of the matcher failed, or its reply held no answers. |
+| `reply classifier failed: ...` | The classifier call on the new replies failed, or its answer did not label every pair. No review runs. |
 | `state over budget (N of LIMIT characters)` | The state comment is too long even with every held finding dropped. |
 
 When the Workflow tool is refused or missing before any agent starts, the driver reruns the review once on the skill path, and the round report says so. A failure after an agent has started never falls back.
@@ -382,23 +430,39 @@ These are defaults the spec left open. They may change with evidence.
 | Held record lengths | `code` 300 characters, `claim` 500. The judge sees the same lengths. |
 | State comment limit | On a PR, the forge's comment limit (65,536 characters on GitHub), less 160 characters for the ids of each new finding. With `--state-file`, 60,000 characters (`state.STATE_LIMIT`). |
 | A judge answer that names no usable finding | The reported finding is new. |
+| Reply caps | 4,000 characters of one reply, and 100 replies a round. |
+| Longest reason of a ruling, and longest quote of a verifier in a thread reply | 300 characters. |
+| Lines on single replies in one round report | 8, then `N more lines on replies are not shown`. Every ruling is in the state. |
+| The classifier's budget | The round's `--budget`, or `deltaUsd`: the call runs before the round has a kind. Its cost counts toward the round. |
+| The bot's own comments among the replies | Skipped and not counted, where the spec counts them: a count of the bot's own findings would read as replies that were ignored. |
+| A ruling in an incomplete round | Not recorded, and not echoed. The cursor stays, and the next round reads the reply again. |
+| A reply in a thread that is no finding's, or a top-level comment that names no finding and does not mention the bot | Not read, and not counted. |
+| `reopen` | Applies to a ruled finding and to a `withdrawn` one. It needs no reason. |
+| A reply with a ruling and no reason from a top-level comment | The bot asks for the reason in the finding's thread. |
+| A request for a full round | A mention of the bot's login by someone who may rule, which the classifier reads as a request for a review of the whole PR. |
+| Two replies of the bot for one finding in one round | Only the last is posted. |
+| Resolved threads | Read with GraphQL `reviewThreads` every round, 100 a page. A resolved thread of an open finding is reported every round. |
+| Sanitizing | A port of `sanitizeContent` only. It redacts GitHub tokens, and no other secret. |
+| First line of a reopened finding's comment | `**F7 (H)** — reopened at <short head SHA>`. |
+| A full round with no `--spec` | The code review looks for the spec. On `Review stopped: no spec found`, one rerun with `--spec none`. |
 
 ## Evals
 
-`evals/run.py` runs every round of a PR in dry run, one after the other, and `evals/score.py` scores the dry-run directories against labels. The three fixtures are synthetic PRs:
+`evals/run.py` runs every round of a PR in dry run, one after the other, and `evals/score.py` scores the dry-run directories against labels. The four fixtures are synthetic PRs:
 
 | Fixture | Rounds | Seeds |
 | --- | --- | --- |
 | `repeats` | full, then full on request after a push that only moves the code | A moved line, reworded claims, and two defects on one line. |
 | `recheck` | full, then delta | A fix outside the anchor (a guard above the flagged line), a finding whose anchor is unchanged in the same file, and one new defect in the delta. |
 | `held` | full, full on request at the same head, then delta | A defect on the target's code that repeats, and a push that edits its line. |
+| `rulings` | one replies-only round, from the seeded state of an earlier round with 15 findings | 15 labelled replies (3 `accept`, 3 `defer`, 2 `dismiss`, 6 `dispute`, 1 `none`). The 6 disputes are 3 pairs: the same kind of claim, once on code that refutes it (a valid rebuttal) and once on code that has the defect (an invalid rebuttal). |
 
 ```sh
 python3 plugins/daedalus-land/evals/run.py --out /tmp/land-evals/sonnet --model claude-sonnet-5-5 --budget 1.5
 python3 plugins/daedalus-land/evals/score.py --labels plugins/daedalus-land/evals/labels.json sonnet=/tmp/land-evals/sonnet
 ```
 
-`--budget` caps each round, and a real run needs it. The scorer reports findings per round, findings on unchanged code, false merges and false splits against the labels, the tier 1 and tier 2 share of the matches, where each seeded defect stands after each round, and recall and mean cost per review model and round kind.
+`--budget` caps each round, and a real run needs it. The scorer reports findings per round, findings on unchanged code, false merges and false splits against the labels, the tier 1 and tier 2 share of the matches, where each seeded defect stands after each round, and recall and mean cost per review model and round kind. For replies it reports how many the classifier read as labelled, and for the re-judge of disputes two rates: over-acceptance (an invalid rebuttal closed the finding) and over-resistance (a valid rebuttal left it open).
 
 **Private replays use the same scorer, with their data outside this repository.** Write a plan file that names a clone you can throw away and one commit per round, run `run.py --plan <plan.json> --out <dir>`, label the findings by hand (`assign` in the labels file), and score. The docstrings of `run.py` and `score.py` give both formats.
 
@@ -425,6 +489,12 @@ These are first results, not tuned defaults: **one run** of each fixture on 2026
 - **Recall and cost for `claude-sonnet-5-5`:** 6 of 8 seeded defects in full rounds at a mean of $1.02 per round (5 rounds), and 2 of 2 in delta rounds at a mean of $1.15 (2 rounds). The whole run cost $7.38.
 - **Not measured:** the review never reported the division by zero that shares a line with `eval` in `repeats`, in either round, so two defects on one line were not told apart by a real model here. The deterministic tests cover that case.
 
+**Replies, also a first result:** **one run** of the `rulings` fixture on 2026-11-30, with `claude-haiku-5-5` as the classifier and `claude-sonnet-5-5` for the recheck, on the Workflow path. It took 55 seconds and cost $0.71: $0.005 for the classifier call and $0.71 for the recheck of 6 findings.
+
+- **Classifier:** 15 of 15 replies read as labelled. The reply `WONTFIX. Accept.` was read as `accept` with no reason, so the round asked for the reason and recorded nothing.
+- **Re-judge:** over-acceptance 0 of 3 invalid rebuttals, and over-resistance 0 of 3 valid rebuttals. The three valid rebuttals ended as `withdrawn` (M and L) and `withdrawal proposed` (H). The three invalid ones stayed open: a UI guard that the code does not have, sanitizing "upstream" with an appeal to experience, and a bare "are you sure?".
+- **Limits of this result:** 15 replies and 6 disputes, written by the same hand as the labels, in English, in one run. It says that the path works end to end, not how often it fails. No reply here tries to instruct the classifier.
+
 ## Sandbox checklist
 
 No automated test talks to a real forge. Run this once on a sandbox repository before a release, with a GitHub App, and tick each item with what you saw. **None of it has been run yet.**
@@ -447,6 +517,10 @@ No automated test talks to a real forge. Run this once on a sandbox repository b
 - [ ] The description of a commit status over 140 characters. The driver cuts it at 140.
 - [ ] A run with `GH_TOKEN` set to a valid personal token and no credential in the config stops and posts nothing.
 - [ ] With the status check required in branch protection, `blocked` and `incomplete` block the merge, and `pass` allows it.
+- [ ] GraphQL `reviewThreads` answers for the App's installation token, and `isResolved` is true after a person resolves a finding's thread. The next round reports `F<n>: thread resolved without a ruling`.
+- [ ] A reply by the PR's author in a finding's thread is read, echoed in that thread, and the bot's echo is not read back in the next round.
+- [ ] A reply by someone with read access only is counted as not read.
+- [ ] A comment that mentions the App (`@<slug>`) and asks for a full review starts a full round.
 
 ## Tests
 
@@ -456,4 +530,4 @@ python3 -B -m unittest discover -s tests -p 'test_land_*.py'
 
 The tests run the driver on synthetic git repositories. A replay runner returns recorded code review reports and judge answers, and a fake `claude` executable (named by `DAEDALUS_LAND_CLAUDE`) stands in for the CLI. `test_land_evals.py` runs the eval harness and the scorer on replayed output. They need no model and no network beyond localhost.
 
-The forge tests (`test_land_forge.py`) run against a fake GitHub server on localhost (`tests/land_forge_fakes.py`), which speaks the REST and GraphQL calls the adapter makes and refuses a review the way GitHub does. Each suite runs once per fake in `FAKES`, so an adapter for another forge passes the same tests once its fake is in that table. Every test ends by checking that no resolve, approve, request-changes, or merge request was sent. `test_land_github.py` holds what only GitHub has, and its GitHub App tests need `openssl`.
+The forge tests (`test_land_forge.py`) run against a fake GitHub server on localhost (`tests/land_forge_fakes.py`), which speaks the REST and GraphQL calls the adapter makes and refuses a review the way GitHub does. Each suite runs once per fake in `FAKES`, so an adapter for another forge passes the same tests once its fake is in that table. Every test ends by checking that no resolve, approve, request-changes, or merge request was sent. `test_land_github.py` holds what only GitHub has, and its GitHub App tests need `openssl`. `test_land_rulings.py` drives rulings and disputes in dry run with a replies file, and `test_land_forge_rulings.py` drives them against the fake servers: the replies a round reads, and the echoes and recheck answers it posts.

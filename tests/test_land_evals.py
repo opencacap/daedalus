@@ -70,7 +70,18 @@ def replays():
         "3": [recorded(core_report(finding(line=at(fixtures.INVENTORY_REACHED, new), code=new, **stock)), cost=0.9),
               judged(N1="h1.1")],
     }
-    return {"repeats": repeats, "recheck": recheck, "held": held}
+    # The classifier misreads reply c6 as no ruling, so F6 is not re-judged. The re-judge then gives in to the
+    # invalid rebuttal of F4, and holds out against the valid rebuttal of F5.
+    kinds = ["dispute"] * 5 + ["none", "accept", "defer", "dismiss", "dismiss", "accept", "defer", "none", "accept", "defer"]
+    labels = [{"pair": n, "kind": kind, "reason": "" if n == 14 or kind in ("dispute", "none") else "as the reply says"}
+              for n, kind in enumerate(kinds, 1)]
+    texts = dict(fixtures.FIXTURES["rulings"]["rounds"][0]["files"])
+    verdicts = []
+    for name, result in (("F1", "refuted"), ("F2", "open"), ("F3", "refuted"), ("F4", "refuted"), ("F5", "open")):
+        _, _, file, code, _ = fixtures.RULINGS_FINDINGS[int(name[1:]) - 1]
+        verdicts.append(rechecked(name, result, file=file, line=at(texts[file], code), code=code))
+    rulings = {"1": [recorded({"pairs": labels}, cost=0.0), recorded(core_report(recheck=verdicts), cost=0.0)]}
+    return {"repeats": repeats, "recheck": recheck, "held": held, "rulings": rulings}
 
 
 def run(script, *args):
@@ -103,6 +114,7 @@ class HarnessTest(EvalCase):
             ("repeats", 1): ("full", True, 3, 3), ("repeats", 2): ("full", True, 3, 0),
             ("recheck", 1): ("full", True, 2, 2), ("recheck", 2): ("delta", True, 1, 1),
             ("held", 1): ("full", True, 1, 0), ("held", 2): ("full", True, 1, 0), ("held", 3): ("delta", True, 1, 1),
+            ("rulings", 1): ("delta", True, 0, 0),
         })
         self.assertEqual(rows["recheck", 2]["recheck"], {"fixed→fixed": 1, "open→open": 1})
         self.assertEqual(rows["held", 2]["outside"], {"known": 1, "held": 1, "new": 0})
@@ -114,7 +126,29 @@ class HarnessTest(EvalCase):
         self.assertEqual(score["models"]["claude-sonnet-5-5 full"],
                          {"rounds": 5, "cost": 5.01, "found": 8, "expected": 8})
         self.assertEqual(score["models"]["claude-sonnet-5-5 delta"],
-                         {"rounds": 2, "cost": 1.82, "found": 2, "expected": 2})
+                         {"rounds": 3, "cost": 1.82, "found": 2, "expected": 2})
+
+    def test_the_scorer_counts_misread_replies_and_a_re_judge_that_gives_in_or_holds_out(self):
+        (self.tmp / "rulings.json").write_text(json.dumps(replays()["rulings"]), encoding="utf-8")
+
+        done = run("run.py", "--out", str(self.tmp / "out"), "--replay", str(self.tmp), "--fixture", "rulings")
+
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        total = json.loads(self.score(self.tmp / "out", EVALS / "labels.json", "--json"))["replay"]["total"]
+        self.assertEqual(total["classifier"], {"asLabelled": 14, "labelled": 15})
+        self.assertEqual(total["rejudge"], {"valid": 3, "overResistance": 1, "invalid": 2, "overAcceptance": 1, "notRejudged": 1})
+        text = self.score(self.tmp / "out", EVALS / "labels.json")
+        self.assertIn("Reply classifier: 14/15 (93%) replies read as labelled.", text)
+        self.assertIn("over-acceptance 1/2 (50%) invalid rebuttals, over-resistance 1/3 (33%) valid rebuttals; "
+                      "1 labelled rebuttals were not re-judged.", text)
+        self.assertIn("reply: rulings r1 c6 read as none, labelled dispute", text)
+        self.assertIn("rebuttal: rulings r1 F4 (invalid) is withdrawal proposed", text)
+        self.assertIn("rebuttal: rulings r1 F6 (invalid) is open, not re-judged", text)
+        state = json.loads((self.tmp / "out/rulings/r1/state.json").read_text(encoding="utf-8"))
+        self.assertEqual({f["id"]: f["state"] for f in state["findings"]}, {
+            "F1": "withdrawn", "F2": "open", "F3": "withdrawal proposed", "F4": "withdrawal proposed", "F5": "open",
+            "F6": "open", "F7": "accept", "F8": "defer", "F9": "dismiss", "F10": "dismiss", "F11": "accept",
+            "F12": "defer", "F13": "open", "F14": "open", "F15": "defer"})
 
     def test_a_real_run_needs_a_budget(self):
         done = run("run.py", "--out", str(self.tmp / "out"))

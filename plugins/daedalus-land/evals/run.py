@@ -8,7 +8,8 @@ Each PR gets `<out>/<name>/r<n>/`, the dry-run directory of its round n, which `
 `--replay`, every round calls `claude` and costs money: `--budget` caps each round.
 
 `--plan` replays PRs that are not in this repository. The file maps a name to
-`{"repo": <path>, "target": <ref>, "rounds": [{"commit": <sha>, "args": [<driver flag>, ...]}]}`. Each round
+`{"repo": <path>, "target": <ref>, "rounds": [{"commit": <sha>, "args": [<driver flag>, ...]}]}`, with an
+optional `"state": <state file>` to start from, and `--replies-file <file>` among a round's flags. Each round
 checks its commit out in that repository, so name a clone you can throw away, and keep it, the plan, and
 `--out` outside this repository.
 """
@@ -26,7 +27,7 @@ DRIVER = Path(__file__).resolve().parents[1] / "driver/land.py"
 def run_pr(name, plan, out, budget, replay):
     """Run each round of one PR on its commit. A round reads the state that the round before it wrote."""
     recorded = json.loads(replay.read_text(encoding="utf-8")) if replay else {}
-    state = out / "no-state.json"
+    state = Path(plan.get("state") or out / "no-state.json")  # a plan may start from the state of earlier rounds
     for number, entry in enumerate(plan["rounds"], 1):
         fixtures.git(plan["repo"], "checkout", "-q", "--detach", entry["commit"])
         directory = out / f"r{number}"

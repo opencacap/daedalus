@@ -1,7 +1,7 @@
 {
   "name": "daedalus-land",
-  "version": "0.2.0",
-  "description": "PR review on top of code review: review rounds that follow a pull request or merge request, finding ids that last across rounds, and one gate.",
+  "version": "0.3.0",
+  "description": "PR review on top of code review: review rounds that follow a pull request or merge request, finding ids that last across rounds, rulings and disputes read from replies, and one gate.",
   "author": {
     "name": "opencacap"
   },

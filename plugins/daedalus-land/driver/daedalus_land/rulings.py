@@ -217,7 +217,8 @@ def read(state, source, ask, number, reasons):
 
     lines, replies = out["lines"], out["replies"]
     for (reply, text, finding), label in zip(sources, labels):
-        kind, reason, user = label["kind"], brief(label["reason"]), one_line(reply["author"])
+        # The reason ends a clause in the echo and in the gate summary, so it carries no full stop of its own.
+        kind, reason, user = label["kind"], brief(label["reason"].strip().rstrip(".")), one_line(reply["author"])
         out["labels"].append({"reply": reply["id"], "finding": finding and finding["id"], "kind": kind})
         if finding is None:
             out["full"] = out["full"] or (user if kind == FULL_ROUND else None)

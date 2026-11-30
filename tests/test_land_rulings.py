@@ -95,7 +95,7 @@ class RulingKindsTest(RulingsCase):
 
     def test_a_defer_in_a_thread_is_echoed_in_that_thread(self):
         result = self.later(reply("bob", "Right, but not now. Tracked in the docs backlog.", thread="t2"),
-                            replay=[classified(("defer", "tracked in the docs backlog"))])
+                            replay=[classified(("defer", "tracked in the docs backlog."))])
 
         self.assertEqual(self.finding(result, "F2")["state"], "defer")
         self.assertEqual(result.payload["replies"], [{
