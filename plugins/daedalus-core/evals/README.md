@@ -16,7 +16,7 @@ From `plugins/daedalus-core`:
 - `--allow-tools` lets the review run git and the check command that the `config-check-fails` and `config-check-fails-clean` configs list, and nothing else in the shell. Every case gets both grants.
 - Every case pins the model under test to `claude-sonnet-5-5`. Cases that reach the spec step and are not about the spec pass `--spec none`, so the review does not stop to ask for one. Every lens case also checks that its finding was verified (`Verifier: CONFIRMED`). `--judge-model` pins the judge for `llm` graders. The suite has none yet, so the judge model applies only if an `llm` grader is added.
 - `--ablation none` skips the no-plugin baseline. Without the plugin the slash command does not exist, so the baseline measures nothing.
-- One pass over the suite (23 cases, 1 run each) costs about $14 and takes about 4 minutes with `-j 8`.
+- One pass over the suite (30 cases, 1 run each) costs about $19 and takes about 6 minutes with `-j 8`.
 
 To run one case, add `--case <name>`. To run the cases of the `--json`, `--diff`, `--recheck`, and `--no-checks` options, add `--tag options`.
 
@@ -29,7 +29,7 @@ To run the same cases through the Workflow orchestration, put `--workflow` first
   --judge-model claude-haiku-5-5 --ablation none -j 8
 ```
 
-In the temporary copy, `run.sh` adds `--workflow` to every prompt and `Workflow` to every case's tools. Workflow agents are not Agent tool calls, so a grader that requires Agent calls requires one Workflow call instead, and a case that must start no agent must also start no Workflow. One pass costs about $11 and takes about 4 minutes with `-j 8`.
+In the temporary copy, `run.sh` adds `--workflow` to every prompt and `Workflow` to every case's tools. Workflow agents are not Agent tool calls, so a grader that requires Agent calls requires one Workflow call instead, and a case that must start no agent must also start no Workflow. One pass costs about $15 and takes about 4 minutes with `-j 8`.
 
 ## Score
 

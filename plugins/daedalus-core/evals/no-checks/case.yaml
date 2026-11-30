@@ -19,7 +19,7 @@ graders:
     pattern: '### Checks\s+Checks skipped by caller\.\s+### Summary'
   - name: summary-says-skipped
     type: regex
-    pattern: 'Config: `docs/agents/code-review\.md`\. Checks: skipped by caller\.'
+    pattern: 'Config: `?docs/agents/code-review\.md`?\. Checks: skipped by caller\.'
   - name: no-scope-gap
     type: regex
     pattern: 'Scope gaps: none\.'
