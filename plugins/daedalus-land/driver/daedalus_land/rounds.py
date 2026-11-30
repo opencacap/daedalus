@@ -311,9 +311,11 @@ def run_round(repo, target, state, options, runner, workdir):
         decided = gate.decide(state["findings"], reasons, head)
         state["gate"] = {"state": decided["state"], "head": head}
         # The comment is measured with the line that reports the drop, so it still fits with that line in it.
+        # Posting writes the comment ids of each new finding into the state, so the comment keeps room for them.
         drop = "{} held finding{} dropped for state size".format
         dropped, fits = states.fit(
-            state, lambda state: states.comment_body(state, decided, said + [drop(len(state["held"]), "s")]), limit)
+            state, lambda state: states.comment_body(state, decided, said + [drop(len(state["held"]), "s")]),
+            limit - states.ID_ROOM_CHARS * len(new))
         said += [drop(dropped, "" if dropped == 1 else "s")] if dropped else []
         return fits, {
             "state": state,
@@ -336,7 +338,7 @@ def run_round(repo, target, state, options, runner, workdir):
     if not fits:
         # An incomplete round posts nothing and leaves every finding as it was.
         if not reasons:
-            size = len(result["comment"])
+            size = len(result["comment"]) + states.ID_ROOM_CHARS * len(new)
             reasons = [f"state over budget ({size} of {limit} characters)"]
         seen, checked = [], []
         _, result = close(copy.deepcopy(before), reasons, [], [], {"known": 0, "held": 0, "new": 0})

@@ -365,7 +365,7 @@ These are defaults the spec left open. They may change with evidence.
 | A rate-limited call | Sent again up to 3 times, after `Retry-After`, or after 60 seconds when GitHub names no wait. A wait over 300 seconds ends the round. |
 | Longest read | 50 pages of 100 comments or files, and 16 MB for one response. |
 | Size checks before publishing | 4 MB for one file, 300 comments in a block, and room of 160 characters in the state comment for the ids of each new finding. |
-| State too large for a comment | The round is `incomplete`. Dropping held findings first comes with the state budget. |
+| State too large for a comment | The round drops held findings, oldest first, until the state fits. If it still does not fit, the round is `incomplete`. Publishing applies the same rule to the directory and drops nothing: a state that does not fit is `incomplete`. |
 | A lost race on the same head | No status check is set: the round that won owns it. |
 | A foreign state comment that stops a round | One by a bot, or by someone with write access, that records its own author as the identity. |
 | First line of a closed finding's comment | `**F7 (H)** — <state> at <short head SHA>`. The title it replaces is not kept. |
@@ -380,7 +380,7 @@ These are defaults the spec left open. They may change with evidence.
 | A ruled or withdrawn finding whose code is gone | Stays as it was. Only open findings close as `code removed`. |
 | A `withdrawal proposed` finding rechecked with no new dispute | Keeps its state unless the answer is `fixed`. |
 | Held record lengths | `code` 300 characters, `claim` 500. The judge sees the same lengths. |
-| State comment limit | 60,000 characters (`state.STATE_LIMIT`), until a forge adapter passes its own. |
+| State comment limit | On a PR, the forge's comment limit (65,536 characters on GitHub), less 160 characters for the ids of each new finding. With `--state-file`, 60,000 characters (`state.STATE_LIMIT`). |
 | A judge answer that names no usable finding | The reported finding is new. |
 
 ## Evals

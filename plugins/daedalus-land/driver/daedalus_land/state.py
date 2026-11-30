@@ -19,6 +19,7 @@ OPEN_STATES = ("open", "cannot tell", "withdrawal proposed")
 CLOSED_STATES = ("fixed", "code removed", "withdrawn", "dismiss", "accept", "defer")
 # provisional: the longest state comment, in characters, under GitHub's 65,536. A forge adapter passes its own limit.
 STATE_LIMIT = 60000
+ID_ROOM_CHARS = 160  # provisional: what the comment ids of one posted finding add to the state comment
 
 
 def new_state():

@@ -404,6 +404,18 @@ class PublishSuite:
                 self.assertEqual(self.fake.requests, [])
                 (self.out("r1") / file).write_text(original[file], encoding="utf-8")
 
+    def test_a_round_sizes_its_state_for_the_forges_comment_limit(self):
+        limit = self.adapter().comment_limit
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        large = finding(line="22", code=os.urandom(limit).hex())  # random text does not compress
+
+        first = self.round("r1", replay=[recorded(core_report(large))])
+
+        # The round itself is incomplete, so nothing of it is posted, and its state comment still fits.
+        self.assertRegex(first.gate["reasons"][0], rf"^state over budget \(\d+ of {limit} characters\)$")
+        self.assertEqual(self.fake.writes, ["state", "status"])
+        self.assertEqual(self.fake.state["findings"], [])
+
     def test_a_state_too_large_for_a_comment_makes_the_round_incomplete(self):
         self.push(**{"src/app.py": numbered(20) + ADDED})
         self.review("r1", replay=[recorded(core_report(finding(line="22")))])
