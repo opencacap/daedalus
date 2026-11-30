@@ -9,7 +9,7 @@
 - The PR's author and people with write access answer a finding in plain language. A round reads the replies: it records a ruling (`accept`, `defer`, `dismiss`), or it sends a finding that someone disputes back to a fresh verifier.
 - One gate says `pass`, `blocked`, or `incomplete` for the PR's head.
 
-**This version posts to GitHub from a developer's machine.** A round reads the pull request and its new replies, posts its new findings, keeps its state in one comment on the PR, and sets a status check. `--dry-run` writes what the round would post to a directory instead. GitLab and the CI jobs come in later versions.
+**This version posts to GitHub and to GitLab from a developer's machine.** A round reads the pull request or merge request and its new replies, posts its new findings, keeps its state in one comment on the PR, and sets a status check. `--dry-run` writes what the round would post to a directory instead. The CI jobs come in a later version.
 
 ## Install
 
@@ -50,7 +50,7 @@ The first round has no state yet: name a state file that does not exist. For eve
 
 | Flag | Meaning |
 | --- | --- |
-| `<PR URL>` | The pull request, `https://<host>/<owner>/<repo>/pull/<number>`. Without it, pass `--state-file`. |
+| `<PR URL>` | The pull request, `https://<host>/<owner>/<repo>/pull/<number>`, or the GitLab merge request, `https://<host>/<group>/<project>/-/merge_requests/<number>`. Without it, pass `--state-file`. |
 | `--dry-run <dir>` | Write the round to this directory and write nothing to the forge. Required with `--state-file`. |
 | `--state-file <path>` | Read the state from this file instead of a forge. Needs `--target` and `--dry-run`. |
 | `--target <ref>` | The target ref. With a PR URL the default is `origin/<the PR's target branch>`, and the forge settings are first read at `origin/HEAD`: pass `--target` where the remote has another name or no default branch, as in most CI checkouts. |
@@ -125,6 +125,63 @@ The driver sends the credential only to that API URL, which must be `https`, and
 
 **Make the gate required.** In the branch protection of the target branch, require the status check `daedalus-land`. It is a commit status: `pending` when a round starts on a new head, success for `pass`, failure for `blocked` and `incomplete`. It is never neutral.
 
+## GitLab setup
+
+A merge request URL selects the GitLab adapter:
+
+```text
+/daedalus-land:review https://gitlab.com/acme/widgets/-/merge_requests/42
+```
+
+A round does on a merge request what it does on a pull request. This section says what GitLab needs, and where it differs.
+
+**The credential is a token**, with the `api` scope, of a user with the Developer role or above on the project. That role is what posting notes and setting a commit status need. The driver uses the token that the config names and nothing else: it never reads `glab`, `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, `CI_JOB_TOKEN`, or a git credential helper.
+
+```yaml
+forge:
+  gitlab:
+    credential:
+      kind: token
+      token: env:DAEDALUS_LAND_GL_TOKEN             # or file:<path> | keychain:<name>
+```
+
+**A project access token is the recommended identity.** GitLab creates a bot user for it (`project_<id>_bot_<random>`), so the bot's notes belong to nobody's account. Create it under Settings → Access tokens of the project, with the role Developer and the scope `api`. A group access token works the same way for every project of a group.
+
+- **On GitLab.com, project and group access tokens need the Premium or Ultimate tier.** On GitLab Self-Managed and GitLab Dedicated, every tier has them.
+- Without them, use the personal access token of a service account, or of a user that you create for the bot, added to the project as a Developer.
+- A token lasts at most 365 days. Replace it before it expires: the rounds stop with `HTTP 401` after that.
+- A person's own token works for a trial. The bot then posts as that person. A round also stops when that person has pending draft notes of their own on the merge request, because GitLab would publish them together with the round's.
+
+For GitLab Self-Managed, name the host. The API URL is then `https://<host>/api/v4`, or `apiUrl` when it is elsewhere:
+
+```yaml
+forge:
+  gitlab:
+    host: gitlab.example.com
+```
+
+The driver sends the token only to that API URL and to its GraphQL endpoint (`https://<host>/api/graphql`). Both must be `https`, and no redirect is followed. A merge request URL on another host stops the round before any request.
+
+**The gate** is a commit status with the name `daedalus-land` on the merge request's head: `pending`, `success` for `pass`, and `failed` for `blocked` and `incomplete`. The driver sends no `ref`, so GitLab attaches the status to the latest pipeline of that commit, or creates an external pipeline for it. To make it block the merge, turn on "Pipelines must succeed" in the project's merge request settings. Whether a status that is set from outside CI blocks the merge is on the [sandbox checklist](#sandbox-checklist).
+
+**Where GitLab differs from GitHub:**
+
+| What | On GitLab |
+| --- | --- |
+| The state comment | A note on the merge request, of up to 1,000,000 characters. |
+| One block per round | One draft note per new finding, then one `bulk_publish`, whose `note` is the block's one line. Only `bulk_publish` makes the notes visible. |
+| A failed draft or `bulk_publish` | The driver deletes the drafts, nothing of the round is posted, and the round is `incomplete`. The next round reviews the same range again. |
+| Drafts that are already pending | `bulk_publish` posts every pending draft of the token's user. A draft with a finding marker is left from a round that died, and it is deleted first. Any other draft is a person's own: the driver never deletes it, and the round is `incomplete` until that person publishes or deletes it. |
+| Where a finding goes | A `position` with the three SHAs of the merge request version whose head is the round's head. An added line is named by `new_line`, an unchanged line by `old_line` and `new_line`, and a range by a `line_range` with the line code of both ends. A finding outside every hunk gets `position_type: file`, and its body ends with the line it is about. |
+| A finding that closes | `PUT` of the note in its discussion, with `body` only. |
+| Who edited the state comment | The REST notes API reports no last editor. GraphQL does (`Note.lastEditedBy`), so the driver asks GraphQL, and a state comment that someone else edited makes the round `incomplete` with `state edited by <user>`, as on GitHub. **Not confirmed on a real merge request yet:** that GitLab fills `lastEditedBy` after an edit through the API. It is on the sandbox checklist. When GraphQL cannot answer for the note, the round stops. |
+| Who may give a ruling | A reply's author has `write` with the Developer role or above (access level 30), read from `members/all`, which counts inherited and invited members. Reporter, Planner, and Guest have `read`. |
+| Bots | A user of a project or group access token, by its username, and a user whose `GET /users/:id` says `bot: true`. A note's author has no such field. |
+| A thread that GitLab resolved | GitLab can resolve a thread when a push changes its lines, and it writes a note about that under the name of whoever pushed. The adapter leaves out GitLab's own notes and never reads whether a thread is resolved, so neither is ever a reply or a ruling. |
+| Throttling | The same one write a second, which is GitLab.com's limit of 60 notes a minute. A call that GitLab refuses for its rate is sent again after the `Retry-After` it names. |
+
+The bot never approves, never sends a `reviewer_state` (so never `requested_changes`), never resolves or unresolves a thread (`resolved`, `resolve_discussion`), and never merges. The adapter has no code that builds such a request.
+
 ## What a round posts
 
 - **The state comment.** One comment on the PR, created in round 1 and edited every round. It shows the gate summary, the round's short report, and a collapsed round history, with each `F<n>` linked to its thread. Its last line is a hidden marker, `<!-- daedalus-land:state v1 ... -->`, that holds the state as gzipped, base64 JSON. There is no other store.
@@ -153,6 +210,131 @@ The bot never approves, requests changes, resolves or unresolves a thread, dismi
 
 **Throttling.** Writes go one at a time, at least one second apart. A call that GitHub refuses for its rate is sent again after the `Retry-After` it names, up to 3 times. A write that fails any other way is never sent twice.
 
+## CI
+
+In CI, a round runs by itself on each push and each reply, and a project needs three things: the config, one CI file, and its secrets.
+
+**The CI jobs are not wired yet.** The two example files are written against the `--phase review` and `--phase publish` options of the spec, which the driver does not have yet. Each such place is marked `WIRING` in the files. Nothing in this section has run on a real forge: see the [CI sandbox checklist](#ci-sandbox-checklist).
+
+### Two jobs
+
+The model never shares a job with a credential that can write to the forge.
+
+| Job | Holds | Does |
+| --- | --- | --- |
+| `review` | A read-only forge token and the model credential. | Reads the PR and its state, runs the model on the PR's code with `--no-checks` (the code review runs none of the project's own commands), and keeps the [dry-run directory](#the-dry-run-directory) as an artifact. It can post nothing. |
+| `publish` | The bot's write credential. No model credential, and no `claude`. | Checks the artifact as untrusted input, reads the state again, posts the round, and sets the `daedalus-land` status. It checks out the PR's head to read git, and it runs none of its code. |
+
+Both jobs time out after 30 minutes. A round that is cut off has written nothing, and the next run does it again.
+
+### GitHub Actions
+
+1. Put the config with the bot's credential on the default branch: see [GitHub setup](#github-setup). A GitHub App is the recommended identity.
+2. Copy [`examples/github-workflow.yml`](examples/github-workflow.yml) to `.github/workflows/daedalus-land.yml` on the default branch, and set `DAEDALUS_REF` in it to a release tag or a commit of this repository that you have read. The actions in it are pinned by commit.
+3. Add the repository secrets and variables:
+
+   | Name | Kind | Value |
+   | --- | --- | --- |
+   | `ANTHROPIC_API_KEY` | Secret | The model credential. Only the review job reads it. |
+   | `DAEDALUS_LAND_GH_APP_KEY` | Secret | The App's private key, under the name the config gives. Only the publish job reads it. |
+   | `DAEDALUS_LAND_BOT` | Variable | The bot's login as GitHub shows it, such as `my-review-app[bot]`. Its own comments start no round, and the review job finds the state comment by it. |
+   | `DAEDALUS_LAND_MENTION` | Variable | What a comment must contain to start a round, such as `@my-review-app`. Empty: no comment outside a finding's thread starts one. |
+
+4. Require the status check `daedalus-land` in the branch protection of the target branch.
+
+| Event | Round |
+| --- | --- |
+| A PR is opened ready for review, or a draft is marked ready. | Round 1. A draft gets none. |
+| A push to a ready PR. | A round on the new head. |
+| A reply in a finding's thread. | A replies-only round: a delta round with no new code. |
+| A comment on the PR that mentions the bot. | A round. It is a full round when the comment asks for one in plain language. |
+| "Run workflow", with the PR's number. | A round, with an optional budget. |
+
+- A comment starts a round only when its author is an owner, a member, or a collaborator, and is not a bot. The driver then checks each author's permission itself.
+- One round runs on a PR at a time (`concurrency`, never cancelled). A second run waits, and a third replaces the one that waits. Nothing is lost by that: every round takes the PR's head and the new replies as they are when it starts.
+- A run fails for a reason that has nothing to do with the PR? Rerun the job.
+- For a comment or a manual run, GitHub takes the workflow file from the default branch. For a push, it takes it from the PR. So everyone who can push a branch to the repository can change the workflow and read its secrets, as with any secret in Actions.
+
+### GitLab CI
+
+1. Put the config with the bot's token on the default branch (`forge.gitlab.credential`, `kind: token`, `token: env:DAEDALUS_LAND_GL_TOKEN`).
+2. Add the jobs of [`examples/gitlab-ci.yml`](examples/gitlab-ci.yml) to your `.gitlab-ci.yml`, with their two stages among your own, and set `DAEDALUS_REF` as above.
+3. Add the CI/CD variables, all masked, and none protected: a merge request pipeline on an unprotected branch gets no protected variable.
+
+   | Name | Scope | Value |
+   | --- | --- | --- |
+   | `ANTHROPIC_API_KEY` | All environments | The model credential. |
+   | `DAEDALUS_LAND_GL_READ_TOKEN` | All environments | A token with the `read_api` scope only, for the review job. The job token cannot read what a round needs. |
+   | `DAEDALUS_LAND_GL_TOKEN` | The environment `daedalus-land` | The bot's token, with the `api` scope and the Developer role. Only the publish job declares that environment, so only it gets the token. |
+
+A round runs on each push to a merge request, and when someone presses "Run pipeline" on the merge request. A draft and a merge request from a fork get none.
+
+- **A ruling waits for the next pipeline.** GitLab starts no pipeline for a comment. A ruling or a dispute in a reply takes effect at the next push or the next manual run, and the gate summary says so. Marking a draft ready starts no pipeline either: press "Run pipeline".
+- One job runs on a merge request at a time (`resource_group`). The group holds jobs, not pipelines: the review job of a second pipeline can run between the two jobs of the first. Its publish job then finds a changed state, posts nothing, and the round is `incomplete`. Run the pipeline again.
+- The runner must let `bubblewrap` create a user namespace, or the review cannot start and every round is `incomplete`. A Docker executor often does not.
+- Everyone who can push a branch can change the CI file and declare the environment. On a tier that has protected environments, protect `daedalus-land`.
+
+### Model credential
+
+- **`ANTHROPIC_API_KEY`**, from a Console workspace made for this, is the plain choice.
+- **Bedrock, Vertex, or Foundry through OIDC** works too: give the review job its identity token (`id-token: write` on GitHub, `id_tokens` on GitLab), log in to the cloud, and set `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, or `CLAUDE_CODE_USE_FOUNDRY`.
+- **Never `CLAUDE_CODE_OAUTH_TOKEN`.** A subscription login is one person's. It shares its usage limits with that person's own work, and a round that hits a limit is `incomplete` until the limit resets.
+- The config names the model of a round (`models.review.full`, `models.review.delta`), and the credential must be able to call it.
+
+### Cost and the monthly limit
+
+- A round stops at its budget: `budget.fullUsd` or `budget.deltaUsd` in the config. To run one round with another budget, give the `budget` input of "Run workflow" on GitHub, or set the variable `DAEDALUS_LAND_BUDGET` for a pipeline on GitLab. Both become `--budget`.
+- What a round costs is measured by the evals: see [First results](#first-results) under Evals, and [Cost](#cost).
+- **Set a monthly spend limit.** The driver caps one round, not a month. In the Claude Console, give the CI key a workspace of its own, and set that workspace's monthly spend limit. With a cloud provider, use its budget.
+
+### Why fork PRs are skipped
+
+A fork's code comes from someone who cannot write to the repository. A round on it would run the model on that code in a job that holds the model credential.
+
+- GitHub gives a `pull_request` run from a fork no secret and a read-only token, so such a round could not run anyway. `pull_request_target` would give it the secrets, and that is how secrets leak: the workflow does not use it.
+- A comment event runs with the secrets even on a fork's PR. The review job therefore reads the PR first, and does nothing when its head is in another repository.
+- On GitLab, the rule compares the source project with the target project.
+
+A fork PR gets no round and no status check. Where `daedalus-land` is a required check, a fork PR cannot merge until someone with write access pushes its branch to the repository.
+
+### CI sandbox checklist
+
+The hosted CI files have no automated test. Run each on one sandbox PR or MR before a release, and tick each item with what you saw. **None of it has been run yet.**
+
+GitHub Actions:
+
+- [ ] A PR opened ready for review runs `review`, then `publish`: one review, the state comment, and the `daedalus-land` status on the head.
+- [ ] The log of `review` lists the token's permissions as `contents: read` and `pull-requests: read`, and its steps receive no write credential.
+- [ ] `publish` installs no `claude`, receives no model credential, and posts.
+- [ ] The read-only token reads all that the review phase needs: the state comment, the review comments, the last editor of the state comment, and the permission of a reply's author.
+- [ ] A draft PR starts no review job, and marking it ready starts round 1.
+- [ ] A push starts a round on the new head. The checkout is the PR's head, not the merge commit.
+- [ ] A reply in a finding's thread by a collaborator starts a replies-only round. A reply by the bot, and one by someone outside the repository, start none.
+- [ ] A comment that mentions the bot starts a round. A comment that does not starts none, and it does not replace a round that waits.
+- [ ] Three pushes in a row: the first round finishes, the second run is replaced by the third, and no round is cancelled while it runs.
+- [ ] A fork PR gets no review job and no status: on a push, on a reply in a thread, and on a comment that mentions the bot.
+- [ ] "Run workflow" with a budget: the round report shows that budget.
+- [ ] The sandbox starts on `ubuntu-latest` with `bubblewrap` and `socat`. Note what else it needed: Ubuntu 24.04 restricts user namespaces.
+- [ ] The installer installs the pinned Claude Code version.
+- [ ] A review job that fails leaves no status on the head, and the required check keeps the PR from merging.
+- [ ] A job that passes 30 minutes is cancelled, and the next run does the round again.
+
+GitLab CI:
+
+- [ ] A push to a merge request runs `daedalus-land-review`, then `daedalus-land-publish`: one published review, the state note, and the `daedalus-land` status.
+- [ ] The review job does not receive `DAEDALUS_LAND_GL_TOKEN` (list the variable names, never the values). The publish job receives it through the environment, and `action: access` starts no deployment.
+- [ ] The `read_api` token reads all that the review phase needs: the notes, the discussions, the members, and the last editor of the state note.
+- [ ] The publish job installs no `claude`, and posts.
+- [ ] After the review job's `git remote set-url`, `.git/config` holds no token.
+- [ ] "Run pipeline" on the merge request starts a round. Note how your GitLab version takes `DAEDALUS_LAND_BUDGET` for it: a form, or a project variable.
+- [ ] A reply with a ruling starts no pipeline, the next push or manual run reads it, and the gate summary says that it waits.
+- [ ] A draft merge request starts no job (`CI_MERGE_REQUEST_DRAFT`), and neither does a merge request from a fork.
+- [ ] With merged results pipelines on, the round runs on the head of the source branch.
+- [ ] Two pipelines on one merge request: no two jobs overlap. Note whether the second review ran between the first pipeline's two jobs, and what its publish job then did.
+- [ ] The sandbox starts on your runner. Note the executor and what it needed.
+- [ ] Whether the `daedalus-land` status alone keeps the merge request from merging under "Pipelines must succeed", or only the failed publish job does.
+- [ ] A job that passes 30 minutes is cancelled, and the next pipeline does the round again.
+
 ## The dry-run directory
 
 | File | Content |
@@ -168,8 +350,9 @@ The bot never approves, requests changes, resolves or unresolves a thread, dismi
 This directory is also what gets posted. A round without `--dry-run` writes the same files to a temporary directory and publishes that directory, and the publish job of a CI setup will publish the directory that the review job wrote. Publishing reads `payload.json`, `state.json`, `gate.json`, and the notes of `round.json`. It treats them as untrusted, because the job that wrote them ran a model on untrusted code. Before any request it checks that:
 
 - each file is a JSON object of at most 4 MB, and the block has at most 300 comments;
+- the payload, its block, each comment, and each anchor have the keys of their shape and no other;
 - the head is a commit SHA, and every anchor is on it, with a relative path and a line range;
-- every finding comment holds its own `F<n>` marker and no other HTML comment, and fits in a forge comment;
+- every finding comment holds its own `F<n>` marker and no other HTML comment, has at most 10,000 characters, and fits in a forge comment;
 - the block's body is one short line;
 - the block's findings are the ones the state's last round lists as posted, and none has a comment yet;
 - every thread reply is one line of at most 1,000 characters with no HTML comment, and is the only reply of a finding that an earlier round posted;
@@ -321,12 +504,16 @@ models:
 budget:
   fullUsd: 20
   deltaUsd: 15
-forge:                         # see "GitHub setup"
+forge:                         # see "GitHub setup" and "GitLab setup"
   github:
     credential:
       kind: github-app
       appId: 123456
       privateKey: env:DAEDALUS_LAND_GH_APP_KEY
+  gitlab:
+    credential:
+      kind: token
+      token: env:DAEDALUS_LAND_GL_TOKEN
 post:                          # not used yet
   language: en
   badgeUrl: null
@@ -404,6 +591,16 @@ These are defaults the spec left open. They may change with evidence.
 | A finding with `origin: pre-existing` | Outside the round, also under "Needs a human". |
 | GitHub gate | A commit status with the context `daedalus-land`, for a GitHub App and a token alike. A check run needs an App. |
 | GitHub host and API URL | `forge.github.host` (default `github.com`) and `forge.github.apiUrl`. The spec's config has no key for them. |
+| GitLab host and API URL | `forge.gitlab.host` (default `gitlab.com`) and `forge.gitlab.apiUrl`, as for GitHub. |
+| GitLab gate | A commit status with the name `daedalus-land` and no `ref`. Its description is cut at 255 characters. |
+| GitLab: a `pending` status that is `pending` already | GitLab answers 400 (`Cannot transition status`). The driver takes that as done. |
+| GitLab: the block's one line | The `note` of `bulk_publish`, not a draft of its own. |
+| GitLab: the SHAs of a position | Those of the merge request version whose head is the round's head, from `versions`. The merge request's `diff_refs` are those of the latest version only. |
+| GitLab: a range | Posted on its lines only when one hunk shows them all, as on GitHub. |
+| GitLab: pending drafts without a finding marker | Never deleted. The block is not posted, and the round is `incomplete`. |
+| GitLab: an editor that GraphQL does not report | The round stops. It never continues as if nobody had edited the state comment. |
+| GitLab: who is a bot | A username like `project_<id>_bot…` or `group_<id>_bot…`, or `bot: true` from `GET /users/:id`. |
+| GitLab: a user the adapter has not read as an author | Has no permission. Permission is read by user id, which a note's author gives. |
 | Where the forge settings are first read | The merge base with `--target`, or with `origin/HEAD`. They must be the same at the PR's real target, or the round stops. |
 | The target ref of a PR round | `origin/<the PR's target branch>`, then the base SHA that GitHub reports. |
 | A checkout with uncommitted changes to tracked files | Stops the round, like a checkout at another commit. |
@@ -412,7 +609,7 @@ These are defaults the spec left open. They may change with evidence.
 | Pause between two writes | 1 second. |
 | A rate-limited call | Sent again up to 3 times, after `Retry-After`, or after 60 seconds when GitHub names no wait. A wait over 300 seconds ends the round. |
 | Longest read | 50 pages of 100 comments or files, and 16 MB for one response. |
-| Size checks before publishing | 4 MB for one file, 300 comments in a block, and room of 160 characters in the state comment for the ids of each new finding. |
+| Size checks before publishing | 4 MB for one file, 300 comments in a block, 10,000 characters for one finding comment, and room of 160 characters in the state comment for the ids of each new finding. |
 | State too large for a comment | The round drops held findings, oldest first, until the state fits. If it still does not fit, the round is `incomplete`. Publishing applies the same rule to the directory and drops nothing: a state that does not fit is `incomplete`. |
 | A lost race on the same head | No status check is set: the round that won owns it. |
 | A foreign state comment that stops a round | One by a bot, or by someone with write access, that records its own author as the identity. |
@@ -522,6 +719,29 @@ No automated test talks to a real forge. Run this once on a sandbox repository b
 - [ ] A reply by someone with read access only is counted as not read.
 - [ ] A comment that mentions the App (`@<slug>`) and asks for a full review starts a full round.
 
+### GitLab
+
+Run this once on a sandbox merge request, with a project access token (Developer, `api`). **None of it has been run yet:** the adapter was built against the documented API and a fake server only.
+
+- [ ] A round in local mode posts its draft notes with one `bulk_publish`, creates the state note, and sets the `daedalus-land` commit status on the merge request's head.
+- [ ] **How many notifications `bulk_publish` sends** for a block of several findings: one for the review, or one per note. Write the number here.
+- [ ] Whether each published draft counts toward the limit of 60 notes a minute, and what `bulk_publish` answers for a block of more than 60 drafts.
+- [ ] What `bulk_publish` answers on success (the driver takes any 2xx), and whether it takes `note` for the block's line on this GitLab version.
+- [ ] Whether GitLab changes a draft's body when it publishes it: the `<!-- daedalus-land:F<n> -->` marker must survive.
+- [ ] **`lastEditedBy` after an edit through the API:** after the bot's second round, GraphQL names the bot. After a person edits the state note in the browser or through the API, the next round is `incomplete` with `state edited by <user>`.
+- [ ] The GraphQL query `note(id: "gid://gitlab/Note/<id>")` finds the state note with this token, also after someone replied to the note.
+- [ ] A finding on an added line, on an unchanged line inside a hunk, and on a range inside one hunk each land on their lines. For the range, note whether GitLab takes the line codes (`<SHA-1 of the path>_<old>_<new>`), also in a renamed file.
+- [ ] A draft note with `position_type: file` is taken, and it shows as a comment on the file.
+- [ ] What GitLab answers for a position that it does not take, and whether it refuses the draft or the publish.
+- [ ] A round whose head is no longer the latest still posts, with the SHAs of its own version from `versions`.
+- [ ] `PUT` of a finding's note changes its first line, and the thread stays unresolved.
+- [ ] With "Automatically resolve merge request diff threads when they become outdated" on, a push that changes a finding's lines adds a `system` note to the thread. The next round reads no reply from it.
+- [ ] What `GET /projects/:id/members/all/:user_id` answers for someone who is not a member. The driver reads a 404 as no access.
+- [ ] `GET /users/:id` says `bot: true` for the user of another project access token and for a service account.
+- [ ] A second `pending` status on the same commit is refused with 400 and `Cannot transition status`, and a second `failed` or `success` is taken.
+- [ ] To which pipeline GitLab attaches the status without a `ref`, and whether a status that is set from outside CI blocks the merge with "Pipelines must succeed" on.
+- [ ] A run with `GITLAB_TOKEN` set to a valid token and no credential in the config stops and posts nothing.
+
 ## Tests
 
 ```sh
@@ -530,4 +750,8 @@ python3 -B -m unittest discover -s tests -p 'test_land_*.py'
 
 The tests run the driver on synthetic git repositories. A replay runner returns recorded code review reports and judge answers, and a fake `claude` executable (named by `DAEDALUS_LAND_CLAUDE`) stands in for the CLI. `test_land_evals.py` runs the eval harness and the scorer on replayed output. They need no model and no network beyond localhost.
 
-The forge tests (`test_land_forge.py`) run against a fake GitHub server on localhost (`tests/land_forge_fakes.py`), which speaks the REST and GraphQL calls the adapter makes and refuses a review the way GitHub does. Each suite runs once per fake in `FAKES`, so an adapter for another forge passes the same tests once its fake is in that table. Every test ends by checking that no resolve, approve, request-changes, or merge request was sent. `test_land_github.py` holds what only GitHub has, and its GitHub App tests need `openssl`. `test_land_rulings.py` drives rulings and disputes in dry run with a replies file, and `test_land_forge_rulings.py` drives them against the fake servers: the replies a round reads, and the echoes and recheck answers it posts.
+The forge tests (`test_land_forge.py`) run against a fake GitHub server on localhost (`tests/land_forge_fakes.py`), which speaks the REST and GraphQL calls the adapter makes and refuses a review the way GitHub does. Each suite runs once per fake in `FAKES`, so an adapter for another forge passes the same tests once its fake is in that table. Every test ends by checking that no resolve, approve, request-changes, or merge request was sent. `test_land_github.py` holds what only GitHub has, and its GitHub App tests need `openssl`.
+
+The same suites run against a fake GitLab server (`FakeGitLab`), which checks a draft note's position the way GitLab numbers the lines of a diff, and which counts as forbidden every GitLab way to approve, to resolve a thread, to send a `reviewer_state`, or to merge. `test_land_gitlab.py` holds what only GitLab has: the cleanup after a failed `bulk_publish`, the positions, the limit of 60 notes a minute, who may give a ruling, and a thread that GitLab resolved by itself.
+
+`test_land_rulings.py` drives rulings and disputes in dry run with a replies file, and `test_land_forge_rulings.py` drives them against both fake servers: the replies a round reads, and the echoes and recheck answers it posts.

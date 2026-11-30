@@ -152,9 +152,10 @@ class Client:
 
 def connect(url, settings, client=None):
     """Return the adapter for the PR or MR at `url`. `settings` is the `forge` section of the config."""
-    from . import github  # an adapter imports this module
+    from . import github, gitlab  # an adapter imports this module
 
-    for name, adapter in (("github", github),):
+    for name, adapter in (("github", github), ("gitlab", gitlab)):
         if adapter.matches(url):
             return adapter.connect(url, settings.get(name) or {}, client or Client())
-    raise Stop("the URL is not a pull request the driver knows: expected https://<host>/<owner>/<repo>/pull/<number>")
+    raise Stop("the URL is not a pull request the driver knows: expected https://<host>/<owner>/<repo>/pull/<number> "
+               "or https://<host>/<group>/<project>/-/merge_requests/<number>")

@@ -11,6 +11,7 @@ offers the same neutral surface as FakeGitHub:
     statuses                      [(sha, "pending" | "passing" | "failing", description)]
     writes                        the kind of every write request, in order: "status", "block", "comment",
                                   "state", "edit", "reply", "note"
+    FILE_ROUND_WRITES             the writes that post a block with one comment on a line and one on a file
     forbidden                     every request to a resolve, approve, request-changes, or merge endpoint
     finding_body(id)              the current body of the comment that carries a finding's marker
     fail(kind, status, times)     the next write requests of that kind fail
@@ -24,6 +25,7 @@ offers the same neutral surface as FakeGitHub:
 """
 import base64
 import gzip
+import hashlib
 import http.server
 import json
 import re
@@ -72,6 +74,7 @@ class FakeGitHub:
 
     AMBIENT = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")  # where other tools look for a credential
     FORBIDDEN = (r"/merge$", r"/dismissals$", r"/reviews/\d+/events$", r"/requested_reviewers$", r"/approve")
+    FILE_ROUND_WRITES = ("block", "comment")  # the writes that post a block with one comment on a file
 
     def __init__(self, bot="land-bot", bot_type="User"):
         self.owner, self.repo, self.number = "acme", "widgets", 7
@@ -442,4 +445,314 @@ class FakeGitHub:
         return 200, review, {}
 
 
-FAKES = {"github": FakeGitHub}
+class FakeGitLab(FakeGitHub):
+    """The GitLab REST and GraphQL API of one merge request, with the checks GitLab makes on a draft note.
+
+    It keeps FakeGitHub's server, request log, and failure injection. Every route and every stored shape is
+    GitLab's. Only its author sees a draft note, so `writes` leaves the draft requests out: the
+    `bulk_publish` that posts them is the "block". A draft that is still pending counts as `forbidden`, so
+    no test can end with one. GitLab-only surface: `drafts`, `versions`, `outdate(finding_id, by)`, and
+    `now`, a clock with which the fake enforces GitLab.com's limit of 60 notes a minute.
+    """
+
+    AMBIENT = ("GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "CI_JOB_TOKEN")
+    FORBIDDEN = (r"/merge$", r"/(un)?approve$", r"/approvals$", r"/reset_approvals$")
+    FILE_ROUND_WRITES = ("block",)
+    NOTES_PER_MINUTE = 60
+
+    def __init__(self, bot="land-bot"):
+        super().__init__(bot)
+        self.project = "acme/widgets"
+        self.url = f"https://gitlab.com/{self.project}/-/merge_requests/{self.number}"
+        self.api += "/api/v4"
+        self.permissions = {"alice": 50, "bob": 30, "carol": 20}  # Owner, Developer, Reporter
+        self.user_ids, self.bots = {}, set()
+        self.threads, self.drafts, self.versions, self.published = [], [], [], []
+        self.now, self.note_times = None, []
+
+    # The neutral surface.
+
+    @property
+    def settings(self):
+        return {"gitlab": {"apiUrl": self.api, "credential": {"kind": "token", "token": "env:LAND_TEST_FORGE_TOKEN"}}}
+
+    def push(self, repo):
+        super().push(repo)
+        base = repo.git("merge-base", self.target, "HEAD")
+        self.versions.insert(0, {"id": self.new_id(), "head_commit_sha": self.head, "base_commit_sha": base,
+                                 "start_commit_sha": base, "_patches": dict(self.patches)})
+
+    @property
+    def blocks(self):
+        def comment(note):
+            position = note["position"]
+            on_file = position["position_type"] == "file"
+            line = None if on_file else position.get("new_line") or position.get("old_line")
+            start = (position.get("line_range") or {}).get("start", {})
+            return {"path": position["new_path"], "line": line, "startLine": start.get("new_line") or start.get("old_line") or line,
+                    "level": "file" if on_file else "line", "body": note["body"]}
+
+        return [{"body": block["body"], "head": block["notes"][0]["position"]["head_sha"],
+                 "comments": [comment(note) for note in block["notes"]]} for block in self.published]
+
+    @property
+    def state_note(self):
+        notes = [n for n in self.notes if n["author"]["username"] == self.bot and STATE.search(n["body"])]
+        return notes[-1] if notes else None
+
+    @property
+    def statuses(self):
+        names = {"pending": "pending", "success": "passing", "failed": "failing"}
+        return [(s["sha"], names[s["state"]], s["description"]) for s in self.status_posts]
+
+    @property
+    def writes(self):
+        return [r["kind"] for r in self.requests if r["kind"] and r["kind"] != "draft"]
+
+    @property
+    def forbidden(self):
+        return super().forbidden + [f"draft note {draft['id']} is still pending" for draft in self.drafts]
+
+    def finding_body(self, finding_id):
+        return self.thread_of(finding_id)["notes"][0]["body"]
+
+    def edit_state(self, by):
+        self.state_note["_editor"] = by
+
+    def reply_as(self, user, finding_id, body, user_type="User"):
+        thread = self.thread_of(finding_id)
+        thread["notes"].append(self.note(user, body, user_type, position=thread["notes"][0]["position"]))
+        return thread["notes"][-1]
+
+    def outdate(self, finding_id, by):
+        """A push by `by` changed the finding's lines: GitLab says so in the thread, and resolves it."""
+        thread = self.thread_of(finding_id)
+        thread["notes"].append(self.note(by, "changed this line in version 2 of the diff", system=True))
+        for note in thread["notes"]:
+            note.update(resolved=True, resolved_by=self.user(by))
+
+    # The API.
+
+    def user(self, login, user_type=None):
+        if user_type == "Bot":
+            self.bots.add(login)
+        return {"id": self.user_ids.setdefault(login, 500 + len(self.user_ids)), "username": login, "name": login,
+                "state": "active"}
+
+    def note(self, login, body, user_type=None, position=None, system=False):
+        return {"id": self.new_id(), "type": "DiffNote" if position else None, "body": body,
+                "author": self.user(login, user_type), "created_at": self.stamp(), "system": system,
+                "resolvable": bool(position), "resolved": False, "resolved_by": None,
+                **({"position": position} if position else {}), "_editor": None}
+
+    def add_note(self, login, body, user_type=None):
+        self.notes.append(self.note(login, body, user_type))
+        return self.notes[-1]
+
+    def thread_of(self, finding_id):
+        return next(t for t in self.threads if (FINDING.search(t["notes"][0]["body"]) or [None, None])[1] == finding_id)
+
+    def discussions(self):
+        """Every discussion, oldest first. A note that starts no thread is a discussion of its own."""
+        alone = [{"id": hashlib.sha1(str(note["id"]).encode("ascii")).hexdigest(), "individual_note": True, "notes": [note]}
+                 for note in self.notes]
+        return [{**discussion, "notes": [self.public(note) for note in discussion["notes"]]}
+                for discussion in sorted(alone + self.threads, key=lambda discussion: discussion["notes"][0]["id"])]
+
+    def find_note(self, number):
+        notes = self.notes + [note for thread in self.threads for note in thread["notes"]]
+        return next((note for note in notes if note["id"] == int(number)), None)
+
+    @staticmethod
+    def rows(patch):
+        """Return each line of a file's diff as GitLab numbers it: (old line, new line, "+" | "-" | " ")."""
+        out, old, new = [], None, None
+        for line in patch.split("\n"):
+            hunk = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)", line)
+            if hunk:
+                old, new = int(hunk[1]), int(hunk[2])
+            elif old is not None and line[:1] in ("+", "-", " "):
+                out.append((old, new, line[0]))
+                old, new = old + (line[0] != "+"), new + (line[0] != "-")
+        return out
+
+    def position_error(self, position):
+        """Return why GitLab refuses a draft note's position, or None when it takes it."""
+        if not isinstance(position, dict):
+            return "position is missing"
+        version = next((v for v in self.versions if (v["base_commit_sha"], v["start_commit_sha"], v["head_commit_sha"])
+                        == (position.get("base_sha"), position.get("start_sha"), position.get("head_sha"))), None)
+        path = position.get("new_path")
+        if not version or path not in version["_patches"] or position.get("old_path") != path:
+            return "position is incomplete"
+        if position.get("position_type") == "file":
+            return None
+        rows = self.rows(version["_patches"][path])
+        file = hashlib.sha1(path.encode("utf-8")).hexdigest()
+
+        def row(pin):
+            """Return the diff line that a pair of line numbers names exactly: old only, new only, or both."""
+            named = {key: pin[key] for key in ("old_line", "new_line") if pin.get(key) is not None}
+            for old, new, sign in rows:
+                if named == {**({"old_line": old} if sign != "+" else {}), **({"new_line": new} if sign != "-" else {})}:
+                    return old, new, sign
+            return None
+
+        end = row(position)
+        ok = position.get("position_type") == "text" and end is not None
+        for part in ("start", "end") if ok and position.get("line_range") else ():
+            pin = position["line_range"][part]
+            found = row(pin)
+            ok = ok and found is not None and pin.get("line_code") == f"{file}_{found[0]}_{found[1]}" \
+                and pin.get("type") == {"+": "new", "-": "old"}.get(found[2]) and (part == "start" or found == end)
+        return None if ok else "line_code must be a valid line code"
+
+    def kind(self, method, path, body):
+        if method == "GET":
+            return None
+        if path == "/api/graphql":
+            return None if str((body or {}).get("query", "")).lstrip().startswith("query") else "mutation"
+        if "/statuses/" in path:
+            return "status"
+        if path.endswith("/draft_notes/bulk_publish"):
+            return "block"
+        if "/draft_notes" in path:
+            return "draft"
+        if re.search(r"/discussions/[0-9a-f]+/notes$", path):
+            return "reply"
+        if re.search(r"/discussions/[0-9a-f]+/notes/\d+$", path):
+            return "edit"
+        if re.search(r"/merge_requests/\d+/notes(/\d+)?$", path):
+            return "state" if STATE.search(str((body or {}).get("body"))) else "note"
+        return "other"
+
+    def handle(self, method, target, body, headers):
+        reply = super().handle(method, target, body, headers)
+        record, sent = self.requests[-1], body if isinstance(body, dict) else {}
+        # GitLab's ways to resolve a thread or to request changes are fields of calls that are otherwise fine.
+        record["forbidden"] = bool(record["forbidden"] or "resolved" in sent or sent.get("resolve_discussion")
+                                   or "reviewer_state" in sent
+                                   or method == "PUT" and re.search(r"/discussions/[0-9a-f]+$", record["path"]))
+        return reply
+
+    def paged(self, items, query):
+        size = min(int(query.get("per_page", 20)), self.page_size)
+        page = int(query.get("page", 1))
+        return 200, items[(page - 1) * size:page * size], {"X-Next-Page": str(page + 1) if page * size < len(items) else ""}
+
+    def created(self, make):
+        """Answer a request that makes a note, unless the user is over GitLab.com's notes limit."""
+        if self.now:
+            self.note_times.append(self.now())
+            if sum(time > self.now() - 60 for time in self.note_times) > self.NOTES_PER_MINUTE:
+                return 429, {"message": "This endpoint has been requested too many times. Try again later."}, {"Retry-After": "60"}
+        return 201, self.public(make()), {}
+
+    def route(self, method, path, query, body, login):
+        project = f"/api/v4/projects/{urllib.parse.quote(self.project, safe='')}"
+        mr = f"{project}/merge_requests/{self.number}"
+        if (method, path) == ("GET", "/api/v4/user"):
+            return 200, self.user(login), {}
+        match = re.fullmatch(r"/api/v4/users/(\d+)", path)
+        if match and method == "GET":
+            name = next((name for name, number in self.user_ids.items() if number == int(match[1])), None)
+            return (200, {**self.user(name), "bot": name in self.bots}, {}) if name else (404, {"message": "404 User Not Found"}, {})
+        if (method, path) == ("GET", mr):
+            latest = self.versions[0] if self.versions else None
+            return 200, {
+                "iid": self.number, "state": "opened" if self.open else "closed", "draft": False, "sha": self.head,
+                "source_branch": "pr", "target_branch": self.target, "author": self.user(self.author),
+                "source_project_id": 1, "target_project_id": 1,
+                "diff_refs": latest and {"base_sha": latest["base_commit_sha"], "start_sha": latest["start_commit_sha"],
+                                         "head_sha": latest["head_commit_sha"]},
+            }, {}
+        if (method, path) == ("GET", f"{mr}/versions"):
+            return self.paged([self.public(version) for version in self.versions], query)
+        match = re.fullmatch(rf"{mr}/versions/(\d+)", path)
+        if match and method == "GET":
+            version = next(v for v in self.versions if v["id"] == int(match[1]))
+            return 200, {**self.public(version), "diffs": [{"old_path": name, "new_path": name, "diff": patch}
+                                                           for name, patch in version["_patches"].items()]}, {}
+        if (method, path) == ("GET", f"{mr}/discussions"):
+            return self.paged(self.discussions(), query)
+        match = re.fullmatch(rf"{mr}/discussions/([0-9a-f]{{40}})", path)
+        if match and method == "GET":
+            found = next((d for d in self.discussions() if d["id"] == match[1]), None)
+            return (200, found, {}) if found else (404, {"message": "404 Discussion Not Found"}, {})
+        if (method, path) == ("POST", f"{mr}/notes"):
+            if len(body["body"]) > 1000000:
+                return 400, {"message": {"note": ["is too long (maximum is 1000000 characters)"]}}, {}
+            return self.created(lambda: self.add_note(login, body["body"]))
+        match = re.fullmatch(rf"{mr}/(?:discussions/[0-9a-f]{{40}}/)?notes/(\d+)", path)
+        if match and method in ("GET", "PUT") and set(body or {}) <= {"body"}:
+            note = self.find_note(match[1])
+            if not note:
+                return 404, {"message": "404 Not found"}, {}
+            if method == "PUT":
+                note["body"], note["_editor"] = body["body"], login
+            return 200, self.public(note), {}
+        match = re.fullmatch(rf"{mr}/discussions/([0-9a-f]{{40}})/notes", path)
+        if match and method == "POST":
+            thread = next((t for t in self.threads if t["id"] == match[1]), None)
+            if not thread:
+                return 404, {"message": "404 Discussion Not Found"}, {}
+
+            def reply():
+                thread["notes"].append(self.note(login, body["body"], position=thread["notes"][0]["position"]))
+                return thread["notes"][-1]
+
+            return self.created(reply)
+        if path == f"{mr}/draft_notes":
+            own = [draft for draft in self.drafts if draft["_author"] == login]
+            if method == "GET":
+                return self.paged([self.public(draft) for draft in own], query)
+            if method == "POST":
+                problem = self.position_error(body.get("position"))
+                if problem or not body.get("note"):
+                    return 400, {"message": f"400 Bad request - Note {problem or 'is missing'}"}, {}
+                self.drafts.append({"id": self.new_id(), "note": body["note"], "position": body["position"], "_author": login})
+                return 201, self.public(self.drafts[-1]), {}
+        match = re.fullmatch(rf"{mr}/draft_notes/(\d+)", path)
+        if match and method == "DELETE":
+            before = len(self.drafts)
+            self.drafts = [draft for draft in self.drafts if draft["id"] != int(match[1])]
+            return (204, None, {}) if len(self.drafts) < before else (404, {"message": "404 Draft Note Not Found"}, {})
+        if (method, path) == ("POST", f"{mr}/draft_notes/bulk_publish"):
+            own = [draft for draft in self.drafts if draft["_author"] == login]
+            self.drafts = [draft for draft in self.drafts if draft["_author"] != login]
+            posted = []
+            for draft in own:
+                if draft["position"]:
+                    self.threads.append({"id": hashlib.sha1(str(draft["id"]).encode("ascii")).hexdigest(), "individual_note": False,
+                                         "notes": [self.note(login, draft["note"], position=draft["position"])]})
+                    posted.append(self.threads[-1]["notes"][0])
+                else:
+                    self.add_note(login, draft["note"])
+            self.published.append({"body": (body or {}).get("note"), "notes": posted})
+            if (body or {}).get("note"):
+                self.add_note(login, body["note"])
+            return 204, None, {}
+        match = re.fullmatch(rf"{project}/statuses/([0-9a-f]{{40}})", path)
+        if match and method == "POST":
+            last = [status for status in self.status_posts if status["sha"] == match[1]][-1:]
+            if body["state"] == "pending" and last and last[0]["state"] == "pending":
+                return 400, {"message": "Cannot transition status via :enqueue from :pending "
+                                        "(Reason(s): Status cannot transition via \"enqueue\")"}, {}
+            if len(body.get("description") or "") > 255:
+                return 400, {"message": {"description": ["is too long (maximum is 255 characters)"]}}, {}
+            self.status_posts.append({"sha": match[1], **body})
+            return 201, {"id": self.new_id(), "status": body["state"], **body}, {}
+        match = re.fullmatch(rf"{project}/members/all/(\d+)", path)
+        if match and method == "GET":
+            name = next((name for name, number in self.user_ids.items() if number == int(match[1])), None)
+            if name not in self.permissions:
+                return 404, {"message": "404 Not found"}, {}
+            return 200, {**self.user(name), "access_level": self.permissions[name]}, {}
+        if (method, path) == ("POST", "/api/graphql"):
+            note = self.find_note(body["variables"]["id"].removeprefix("gid://gitlab/Note/"))
+            editor = note and note["_editor"]
+            return 200, {"data": {"note": note and {"lastEditedBy": editor and {"username": editor}}}}, {}
+        raise LookupError(path)
+
+
+FAKES = {"github": FakeGitHub, "gitlab": FakeGitLab}
