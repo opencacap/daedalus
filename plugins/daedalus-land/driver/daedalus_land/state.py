@@ -7,6 +7,7 @@ import base64
 import gzip
 import json
 import re
+import zlib
 from pathlib import Path
 
 from .gitio import Stop
@@ -64,7 +65,7 @@ def decode(body):
         return None
     try:
         state = json.loads(gzip.decompress(base64.b64decode(marker[1])))
-    except (ValueError, OSError, EOFError):
+    except (ValueError, OSError, EOFError, zlib.error):  # zlib.error: the compressed data is corrupt
         return None
     return state if isinstance(state, dict) and state.get("version") == VERSION else None
 

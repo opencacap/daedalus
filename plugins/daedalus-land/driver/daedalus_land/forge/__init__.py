@@ -148,11 +148,18 @@ class Client:
                 raise ForgeError(f"{where}: HTTP {status} with a body that is not JSON", status) from None
 
 
-def connect(url, settings, client=None):
-    """Return the adapter for the PR or MR at `url`. `settings` is the `forge` section of the config."""
+def connect(url, settings, client=None, read_credential=None):
+    """Return the adapter for the PR or MR at `url`. `settings` is the `forge` section of the config.
+
+    `read_credential` is a reference to a token that takes the place of the config's credential, which is
+    then never resolved: the review job of a CI setup holds a read-only token and no other.
+    """
     from . import github  # an adapter imports this module
 
     for name, adapter in (("github", github),):
         if adapter.matches(url):
-            return adapter.connect(url, settings.get(name) or {}, client or Client())
+            section = settings.get(name) or {}
+            if read_credential and isinstance(section, dict):
+                section = {**section, "credential": {"kind": "token", "token": read_credential}}
+            return adapter.connect(url, section, client or Client())
     raise Stop("the URL is not a pull request the driver knows: expected https://<host>/<owner>/<repo>/pull/<number>")

@@ -4,6 +4,7 @@ The shared suites in `test_land_forge.py` run against every fake in FAKES, so a 
 offers the same neutral surface as FakeGitHub:
 
     url, settings, env, token     the PR URL, the `forge` config that reaches the fake, and the credential
+    reader(login)                 a second credential, of another identity, as a CI job's read-only token is
     push(repo)                    the PR head and the PR diff become those of the fixture repo
     blocks                        the round blocks posted: {"body", "head", "comments": [{"path", "line",
                                   "startLine", "level": "line" | "file", "body"}]}
@@ -15,7 +16,7 @@ offers the same neutral surface as FakeGitHub:
     finding_body(id)              the current body of the comment that carries a finding's marker
     fail(kind, status, times)     the next write requests of that kind fail
     limit(kind, retry_after)      the next write request of that kind is rate limited once
-    edit_state(by), delete_state(), advance_state(), garble_state()
+    edit_state(by), delete_state(), advance_state(), garble_state(), corrupt_state()
     post_as(user, body), reply_as(user, finding_id, body), state_from(user, state)
     close()
 """
@@ -195,6 +196,18 @@ class FakeGitHub:
     def garble_state(self):
         note = self.state_note
         note["body"] = note["body"] + "\n" + STATE.search(note["body"])[0] + "\n"
+
+    def corrupt_state(self):
+        """The marker still looks like one, and what it holds is no longer compressed data."""
+        note = self.state_note
+        packed = base64.b64decode(STATE.search(note["body"])[1])
+        broken = base64.b64encode(packed[:10] + b"\xff" * 8 + packed[10:]).decode("ascii")
+        note["body"] = STATE.sub(lambda _: f"<!-- daedalus-land:state v1 {broken} -->", note["body"])
+
+    def reader(self, login="ci-reader"):
+        token = f"fake-read-only-credential-of-{login}"
+        self.logins[token] = login
+        return token
 
     def post_as(self, user, body, user_type="User"):
         return self.add_note(user, body, user_type)
