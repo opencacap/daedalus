@@ -102,7 +102,7 @@ def position(anchor, refs, shown):
     where = {**where, "position_type": "text", **pin(end)}
     if start != end:
         # A line code is the SHA-1 of the file's path, then the two line numbers of the line.
-        file = hashlib.sha1(anchor["path"].encode("utf-8")).hexdigest()
+        file = hashlib.sha1(anchor["path"].encode("utf-8"), usedforsecurity=False).hexdigest()
         where["line_range"] = {name: {
             "line_code": f"{file}_{row[0]}_{row[1]}", **({"type": LINE_TYPES[row[2]]} if row[2] in LINE_TYPES else {}), **pin(row),
         } for name, row in (("start", start), ("end", end))}
@@ -302,14 +302,35 @@ class GitLab:
     def set_status(self, sha, state, summary, url=None):
         if not SHA.fullmatch(sha):
             raise ForgeError("the status check needs a commit SHA")
-        body = {"state": STATUS[state], "name": STATUS_NAME, "description": one_line(summary)}
-        self.send("POST", f"{self.project}/statuses/{sha}", {**body, **({"target_url": url} if url else {})})
+        summary = one_line(summary)
+        body = {"state": STATUS[state], "name": STATUS_NAME,
+                "description": summary if len(summary) <= STATUS_CHARS else summary[:STATUS_CHARS - 1] + "…"}
+        try:
+            self.send("POST", f"{self.project}/statuses/{sha}", {**body, **({"target_url": url} if url else {})})
+        except ForgeError as error:
+            # GitLab refuses to set a pending status to pending again, as after a round that was killed.
+            if not (state == "pending" and error.status == 400 and "Cannot transition status" in str(error)):
+                raise
+
+    def clear_drafts(self):
+        """Delete the bot's own pending draft notes, and return how many other drafts this user has on the MR.
+
+        `bulk_publish` posts every pending draft of the user. A draft with a finding marker is the bot's, left
+        by a round that died. Any other draft is a person's unfinished comment: it is never deleted.
+        """
+        with shaped("a draft note"):
+            drafts = [(int(raw["id"]), MARKER.search(str(raw.get("note") or ""))) for raw in self.pages(f"{self.mr}/draft_notes")]
+        for draft, own in drafts:
+            if own:
+                self.send("DELETE", f"{self.mr}/draft_notes/{draft}", missing=True)
+        return sum(not own for _, own in drafts)
 
     def post_block(self, head, block):
         """Post one round: a draft note per comment, then one `bulk_publish` with the block's line as its note.
 
         A position needs the three SHAs of the MR version whose head is the round's head (its `diff_refs`),
-        so a round still posts on its own head after a newer push.
+        so a round still posts on its own head after a newer push. When a draft or the publish fails, the
+        drafts are deleted, and the error makes the round incomplete.
         """
         with shaped("the versions of a merge request"):
             version = next((raw for raw in self.pages(f"{self.mr}/versions") if raw["head_commit_sha"] == head), None)
@@ -320,14 +341,23 @@ class GitLab:
                 raise ValueError
             shown = {raw["new_path"]: (raw["old_path"], hunks(raw.get("diff") or ""))
                      for raw in self.send("GET", f"{self.mr}/versions/{int(version['id'])}")["diffs"]}
-        for comment in block["comments"]:
-            anchor, body = comment["anchor"], comment["body"]
-            where = position(anchor, refs, shown)
-            if where["position_type"] == "file":
-                body += ON_FILE.format(f"Line {anchor['line']} is" if anchor["startLine"] == anchor["line"]
-                                       else f"Lines {anchor['startLine']}-{anchor['line']} are")
-            self.send("POST", f"{self.mr}/draft_notes", {"note": body, "position": where})
-        self.send("POST", f"{self.mr}/draft_notes/bulk_publish", {"note": block["body"]})
+        if self.clear_drafts():
+            raise ForgeError("the credential's user has draft notes of its own on the merge request, and `bulk_publish` "
+                             "would post them: publish or delete them, or give the bot a user of its own")
+        try:
+            for comment in block["comments"]:
+                anchor, body = comment["anchor"], comment["body"]
+                where = position(anchor, refs, shown)
+                if where["position_type"] == "file":
+                    body += ON_FILE.format(f"Line {anchor['line']} is" if anchor["startLine"] == anchor["line"]
+                                           else f"Lines {anchor['startLine']}-{anchor['line']} are")
+                self.send("POST", f"{self.mr}/draft_notes", {"note": body, "position": where})
+            self.send("POST", f"{self.mr}/draft_notes/bulk_publish", {"note": block["body"]})
+        except ForgeError:
+            # A publish that failed in transit may have posted: then no draft is left, and the next round adopts the notes.
+            with contextlib.suppress(ForgeError):
+                self.clear_drafts()
+            raise
         # Publishing gives the drafts new ids, so the bot's notes are found again by their markers.
         wanted, identity, ids = {comment["findingId"] for comment in block["comments"]}, self.identity(), {}
         for comment in self.comments():

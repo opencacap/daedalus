@@ -11,6 +11,7 @@ offers the same neutral surface as FakeGitHub:
     statuses                      [(sha, "pending" | "passing" | "failing", description)]
     writes                        the kind of every write request, in order: "status", "block", "comment",
                                   "state", "edit", "reply", "note"
+    FILE_ROUND_WRITES             the writes that post a block with one comment on a line and one on a file
     forbidden                     every request to a resolve, approve, request-changes, or merge endpoint
     finding_body(id)              the current body of the comment that carries a finding's marker
     fail(kind, status, times)     the next write requests of that kind fail
