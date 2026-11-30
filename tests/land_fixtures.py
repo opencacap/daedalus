@@ -148,8 +148,8 @@ def run_round(repo, out, *args, replay=(), state=None, env=None):
 def round_in_process(repo, workdir, state, replies, **options):
     """Run one round through the driver's own interface, and return what it returns.
 
-    This is for the inputs a round takes that the command line does not carry yet: `disputes`, which the
-    reply classifier will supply, and `stateLimit`, which a forge adapter will supply.
+    This is for the inputs a round takes that the command line does not carry: `disputes`, which a caller can
+    pass on top of those the reply classifier reads, and `stateLimit`, which a forge adapter supplies.
     """
     if str(DRIVER.parent) not in sys.path:
         sys.path.insert(0, str(DRIVER.parent))

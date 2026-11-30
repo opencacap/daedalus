@@ -8,7 +8,7 @@ import unittest
 
 from land_fixtures import core_report, finding, numbered, recorded, rechecked
 from land_forge_fakes import FAKES
-from test_land_forge import ADDED, ForgeCase
+from test_land_forge import ADDED, ForgeCase, PhaseSuite
 from test_land_rulings import classified
 
 from daedalus_land import publish
@@ -34,6 +34,33 @@ class RulingsSuite:
     def accept(self):
         self.fake.reply_as("bob", "F1", f"Accepted: {WHY}.")
         return self.round("r2", replay=[classified(("accept", WHY))])
+
+    # The two CI jobs, as `PhaseSuite` runs them.
+    phase, review_phase, publish_phase = PhaseSuite.phase, PhaseSuite.review_phase, PhaseSuite.publish_phase
+
+    def test_in_ci_the_review_phase_classifies_and_posts_nothing_and_the_publish_phase_posts_the_echo(self):
+        self.fake.reply_as("bob", "F1", f"Accepted: {WHY}.")
+
+        second = self.review_phase("r2", replay=[classified(("accept", WHY))])
+
+        self.assertEqual(self.writes(), [])
+        self.assertEqual([call["step"] for call in second.report["calls"]], ["classify"])
+        self.assertEqual(second.payload["replies"], [
+            {"findingId": "F1", "body": f"Recorded: F1 accept — {WHY}. If that's wrong, say so here."}])
+
+        # No replay runner, and no `claude` to call: the publish phase runs no model.
+        done = self.publish_phase("r2", env={"DAEDALUS_LAND_CLAUDE": str(self.tmp / "no-claude")})
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.writes(), ["edit", "reply", "state", "status"])
+        self.assertEqual(self.fake.replies_in("F1")[-1], (
+            self.fake.bot, f"Recorded: F1 accept — {WHY}. If that's wrong, say so here."))
+        self.assertEqual(self.fake.statuses[-1][1], "passing")
+
+        third = self.review_phase("r3")  # the reader's token reads the bot's echo, and it is nobody's ruling
+
+        self.assertEqual((third.report["calls"], third.payload["replies"]), ([], []))
+        self.assertNotIn("replies not read", third.text("state-comment.md"))
 
     def test_each_reply_carries_the_cursor_after_it(self):
         adapter = self.adapter()
@@ -157,6 +184,7 @@ class RulingsSuite:
         echo = good["replies"][0]
         requests = len(self.fake.requests)
         for replies in ([{**echo, "body": "F1 accept\nRecorded"}], [{**echo, "body": "x <!-- daedalus-land:F9 -->"}],
+                        [{**echo, "body": "x <!-- daedalus-land:state v1 AAAA -->"}], [{**echo, "thread": "t1"}],
                         [{**echo, "findingId": "F9"}], [echo, echo], [{**echo, "body": "x" * 1001}], "none"):
             with self.subTest(replies=replies):
                 path.write_text(json.dumps({**good, "replies": replies}), encoding="utf-8")

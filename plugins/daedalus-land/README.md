@@ -192,7 +192,7 @@ The bot never approves, never sends a `reviewer_state` (so never `requested_chan
 - **One block per round.** New findings go in one review with `event: COMMENT`, whose body is one line (`Round 3: 2 new findings (F8 H, F9 M)`). Each finding is a comment on its lines with a `<!-- daedalus-land:F<n> -->` marker. A round with no new finding posts no review.
 - **A finding outside the PR's diff** is posted on its file. GitHub takes a line comment only on a line that the diff shows, and its reviews endpoint documents no comment on a whole file, so each such finding is one more call (`subject_type: file`) right after the review, and its body ends with the line it is about. When GitHub refuses a review (HTTP 422), the driver posts the review's one line again and puts every comment on its file.
 - **A finding that closes** gets the first line of its comment edited: `F7 (H) — fixed at abc1234`. A ruling closes a finding too (`F7 (H) — accept at abc1234`), and a `reopen` puts `reopened at abc1234` there.
-- **At most one reply per finding per round**, in the finding's thread: the echo of a ruling, the request for a missing reason, or the answer of a recheck after a dispute ([Rulings and disputes](#rulings-and-disputes)).
+- **At most one reply per finding per round**, in the finding's thread: the echo of a ruling, the request for a missing reason, or the answer of a recheck after a dispute ([Rulings and disputes](#rulings-and-disputes)). In CI, the review phase reads the replies and runs the classifier and the recheck, and the replies travel in `payload.json`: the publish phase posts them and runs no model.
 - **The status check**, as above.
 
 The bot never approves, requests changes, resolves or unresolves a thread, dismisses a review, or merges. The adapter has no code that builds such a request.
@@ -252,8 +252,8 @@ Both jobs time out after 30 minutes. A round that is cut off has written nothing
 | --- | --- |
 | A PR is opened ready for review, or a draft is marked ready. | Round 1. A draft gets none. |
 | A push to a ready PR. | A round on the new head. |
-| A reply in a finding's thread. | A replies-only round: a delta round with no new code. |
-| A comment on the PR that mentions the bot. | A round. It is a full round when the comment asks for one in plain language. |
+| A reply in a finding's thread. | A round that reads the reply. A ruling is recorded in a skipped round, with one classifier call. A dispute gives a replies-only round: a delta round with no new code, which rechecks the finding. |
+| A comment on the PR that mentions the bot. | A round. It is a full round when the comment asks for one in plain language. A comment that names `F<n>` and does not mention the bot starts no round: the next round reads it. |
 | "Run workflow", with the PR's number. | A round, with an optional budget. |
 
 - A comment starts a round only when its author is an owner, a member, or a collaborator, and is not a bot. The driver then checks each author's permission itself.

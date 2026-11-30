@@ -218,7 +218,7 @@ class RemovalTest(RecheckCase):
 
 
 class DisputeTest(RecheckCase):
-    """A dispute is a reply that argues against a finding. The reply classifier will supply it; here the round gets it."""
+    """A dispute is a reply that argues against a finding. The reply classifier supplies it from a reply (`test_land_rulings.py`); here the round gets it."""
 
     REPLY = "add() is only called with b = 0, so the sign does not matter."
 
