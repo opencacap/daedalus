@@ -11,8 +11,7 @@
 # A round runs on each push to a merge request and on "Run pipeline" in the merge request. GitLab starts
 # no pipeline for a comment, so a ruling takes effect at the next push or manual run.
 #
-# The driver has no GitLab adapter yet, so this file is a template and not a working pipeline. The lines
-# marked WIRING are the ones that depend on the adapter.
+# This file has not run on GitLab yet: go through the checklist in the README on a sandbox merge request first.
 stages:
   - review
   - publish
@@ -52,7 +51,6 @@ variables:
     - git checkout --quiet --detach "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
     # The runner may keep the job token in the remote's URL, and the model can read .git/config.
     - git remote set-url origin "$CI_PROJECT_URL.git"
-    # WIRING: the form of a merge request URL that the GitLab adapter takes.
     - MR_URL="$CI_MERGE_REQUEST_PROJECT_URL/-/merge_requests/$CI_MERGE_REQUEST_IID"
 
 daedalus-land-review:
@@ -101,9 +99,8 @@ daedalus-land-publish:
   needs:
     - job: daedalus-land-review
       artifacts: true
-  # The write token is a CI/CD variable scoped to this environment, and only this job declares the
-  # environment. `access` starts no deployment.
-  # WIRING: the config keys of the GitLab credential (`token: env:DAEDALUS_LAND_GL_TOKEN` in the spec).
+  # The write token is a CI/CD variable scoped to this environment (`token: env:DAEDALUS_LAND_GL_TOKEN`
+  # in the config), and only this job declares the environment. `access` starts no deployment.
   environment:
     name: daedalus-land
     action: access

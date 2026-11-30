@@ -155,12 +155,13 @@ def connect(url, settings, client=None, read_credential=None):
     `read_credential` is a reference to a token that takes the place of the config's credential, which is
     then never resolved: the review job of a CI setup holds a read-only token and no other.
     """
-    from . import github  # an adapter imports this module
+    from . import github, gitlab  # an adapter imports this module
 
-    for name, adapter in (("github", github),):
+    for name, adapter in (("github", github), ("gitlab", gitlab)):
         if adapter.matches(url):
             section = settings.get(name) or {}
             if read_credential and isinstance(section, dict):
                 section = {**section, "credential": {"kind": "token", "token": read_credential}}
             return adapter.connect(url, section, client or Client())
-    raise Stop("the URL is not a pull request the driver knows: expected https://<host>/<owner>/<repo>/pull/<number>")
+    raise Stop("the URL is not a pull request the driver knows: expected https://<host>/<owner>/<repo>/pull/<number> "
+               "or https://<host>/<group>/<project>/-/merge_requests/<number>")
