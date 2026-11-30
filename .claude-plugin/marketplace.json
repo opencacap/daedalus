@@ -73,6 +73,11 @@
       "description": "Opt-in Impeccable 4.12.0 design workflows, critique, audit, live iteration, and anti-pattern detection."
     },
     {
+      "name": "daedalus-land",
+      "source": "./plugins/daedalus-land",
+      "description": "PR review on top of code review: review rounds that follow a pull request or merge request, finding ids that last across rounds, and one gate."
+    },
+    {
       "name": "caveman",
       "source": {
         "source": "url",
