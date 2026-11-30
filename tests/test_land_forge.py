@@ -434,6 +434,28 @@ class PublishSuite:
         self.assertEqual(self.fake.writes, ["state", "status"])
         self.assertEqual(self.fake.state["findings"], [])
 
+    def test_a_round_for_a_commit_outside_the_pr_is_rejected_and_nothing_is_written(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.review("r1", replay=[recorded(core_report())])  # a round that passes, on a commit...
+        self.repo.commit(**{"src/app.py": numbered(22)})
+        self.fake.push(self.repo, force=True)  # ...that the PR no longer has
+
+        with self.assertRaisesRegex(publish.Rejected, "payload rejected: its head is not a commit of this pull request"):
+            self.publish("r1")
+
+        self.assertEqual(self.fake.writes, [])
+
+    def test_a_round_for_an_older_commit_of_the_pr_is_published_on_that_commit(self):
+        first = self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.review("r1", replay=[recorded(core_report(finding(line="22")))])
+        self.next_push()  # the round ends after a new push
+
+        outcome = self.publish("r1")
+
+        self.assertTrue(outcome["posted"])
+        self.assertEqual(self.fake.blocks[0]["head"], first)
+        self.assertEqual(self.fake.statuses, [(first, "failing", "blocked: 1 blocking (F1 H)")])
+
     def test_a_state_too_large_for_a_comment_makes_the_round_incomplete(self):
         self.push(**{"src/app.py": numbered(20) + ADDED})
         self.review("r1", replay=[recorded(core_report(finding(line="22")))])

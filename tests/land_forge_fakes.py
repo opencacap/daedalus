@@ -5,7 +5,8 @@ offers the same neutral surface as FakeGitHub:
 
     url, settings, env, token     the PR URL, the `forge` config that reaches the fake, and the credential
     reader(login)                 a second credential, of another identity, as a CI job's read-only token is
-    push(repo)                    the PR head and the PR diff become those of the fixture repo
+    push(repo, force)             the PR head and the PR diff become those of the fixture repo; a forced
+                                  push leaves the PR with that one commit
     blocks                        the round blocks posted: {"body", "head", "comments": [{"path", "line",
                                   "startLine", "level": "line" | "file", "body"}]}
     state_body, state             the state comment's body, and the state decoded from it (None without one)
@@ -125,8 +126,9 @@ class FakeGitHub:
     def env(self):
         return {"LAND_TEST_FORGE_TOKEN": self.token}
 
-    def push(self, repo):
+    def push(self, repo, force=False):
         self.head = repo.git("rev-parse", "HEAD")
+        self.commits = [self.head] if force else [*getattr(self, "commits", []), self.head]
         self.patches = {}
         for part in re.split(r"^diff --git ", repo.git("diff", f"{self.target}...HEAD"), flags=re.M)[1:]:
             path = re.search(r"^\+\+\+ b/(.*)$", part, re.M)
@@ -341,6 +343,8 @@ class FakeGitHub:
                 "user": self.user(self.author), "head": {"sha": self.head, "repo": {"full_name": f"{self.owner}/{self.repo}"}},
                 "base": {"ref": self.target, "sha": "0" * 40, "repo": {"full_name": f"{self.owner}/{self.repo}"}},
             }, {}
+        if (method, path) == ("GET", f"{pull}/commits"):
+            return self.paged([{"sha": sha} for sha in self.commits], query)
         if (method, path) == ("GET", f"{pull}/files"):
             return self.paged([{"filename": name, "patch": patch} for name, patch in self.patches.items()], query)
         if path == f"{repo}/issues/{self.number}/comments":

@@ -19,6 +19,7 @@ The operations:
 
     identity()                          the login of the configured credential
     pull_request()                      the PR
+    commits()                           the SHA of every commit of the PR, as the forge lists them
     comments()                          every comment on the PR, oldest first
     replies(cursor)                     (the comments newer than `cursor`, each with `permission`; the new cursor)
     permission(user)                    "write" | "read" | "none"
@@ -47,7 +48,7 @@ import urllib.request
 
 from ..gitio import Stop
 
-OPERATIONS = ("identity", "pull_request", "comments", "replies", "permission", "last_editor", "read_comment",
+OPERATIONS = ("identity", "pull_request", "commits", "comments", "replies", "permission", "last_editor", "read_comment",
               "post_note", "post_block", "edit_comment", "reply", "set_status", "link")
 # All provisional: see the README.
 TIMEOUT_SECONDS = 30  # one HTTP call

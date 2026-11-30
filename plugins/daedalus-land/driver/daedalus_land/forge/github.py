@@ -171,6 +171,14 @@ class GitHub:
                 "fork": (raw["head"].get("repo") or {}).get("full_name") != raw["base"]["repo"]["full_name"],
             }
 
+    def commits(self):
+        """Return the SHAs of the PR's commits. GitHub lists 250 of them at most."""
+        with shaped("a commit"):
+            found = [raw["sha"] for raw in self.pages(f"{self.pull}/commits")]
+            if not all(isinstance(sha, str) and SHA.fullmatch(sha) for sha in found):
+                raise ValueError
+        return found
+
     def comments(self):
         with shaped("a comment"):
             found = [note(raw) for raw in self.pages(f"{self.issue}/comments")]

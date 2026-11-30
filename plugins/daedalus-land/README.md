@@ -304,7 +304,11 @@ This directory is also what gets posted. A round without `--dry-run` writes the 
 - the block's findings are the ones the state's last round lists as posted, and none has a comment yet;
 - the gate is the one the state's findings give.
 
-A directory that fails a check is rejected, and nothing is sent. `state-comment.md` is a preview: publishing builds the comment again from the state, with the comment ids that posting returned.
+A directory that fails a check is rejected, and nothing is sent.
+
+Then it reads the PR, and before any write it checks that the round's head is the PR's head or another commit of the PR. A round that ends after a new push is still posted, on its own head. A round for a commit of another branch is rejected: it could otherwise put a passing status on that commit. GitHub lists at most 250 commits of a PR, so on a longer PR a round is posted only for the current head or a listed commit.
+
+`state-comment.md` is a preview: publishing builds the comment again from the state, with the comment ids that posting returned.
 
 The state has the shape of the spec: `version`, `revision`, `lastReviewedSha`, `nextFindingNumber`, `identity`, `gate`, `rounds[]`, `findings[]`, `held[]`, `rulings[]`, `replyCursor`. A finding's `lens` holds its lens ids, joined with a comma and a space.
 
