@@ -6,12 +6,22 @@
 a JSON schema for the reply, or None when the step's reply is a `daedalus-core:code-review --json` report.
 `error` is None or one of ERROR_KINDS, and `detail` explains it. `cost` is always the call's cost in USD.
 """
+import datetime
 import json
+import re
+import subprocess
 from pathlib import Path
 
 from .gitio import Stop
 
 ERROR_KINDS = ("budget", "usage-limit", "overload", "refused", "failed")
+# The spec's allowlist. Core's other scope commands (rev-parse, merge-base, status, ls-files) are in
+# Claude Code's built-in read-only set, which runs in every permission mode.
+REVIEW_TOOLS = ("Bash(git diff *)", "Bash(git log *)", "Bash(git show *)")
+TIMEOUT_SECONDS = 3600  # provisional: one model step
+WORKFLOW_STOP = "the code-review workflow cannot run here"
+CORE_VERSION = (0, 8, 0)  # the first daedalus-core with --json, --diff, --recheck, and --no-checks
+USAGE_LIMIT = re.compile(r"hit your [\w ]*limit(?: · resets ([^\n]+))?")
 
 
 def result(reply=None, cost=0.0, error=None, detail=None, denials=()):
@@ -29,3 +39,140 @@ def replay_runner(path):
         return result(entry.get("json"), entry.get("cost", 0.0), entry.get("error"), entry.get("detail"))
 
     return run
+
+
+def json_object(text):
+    """Return the first JSON object in `text` that is a mapping, or None. A reply may carry text around it."""
+    decoder = json.JSONDecoder()
+    for start in (at.start() for at in re.finditer(r"\{", text)):
+        try:
+            value = decoder.raw_decode(text, start)[0]
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def reset_time(events, text):
+    """Return when a usage limit resets, as the stream or the message gives it, or None."""
+    for event in events:
+        info = event.get("rate_limit_info") or {}
+        if event.get("type") == "rate_limit_event" and info.get("status") == "rejected":
+            at = info.get("resetsAt")
+            if isinstance(at, (int, float)):
+                at = at / 1000 if at > 1e12 else at  # seconds, or milliseconds
+                return datetime.datetime.fromtimestamp(at, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    said = USAGE_LIMIT.search(text)
+    return said[1].strip() if said and said[1] else None
+
+
+def read_stream(stdout, status, schema, workflow):
+    """Turn the stream-json output of one `claude -p` call into a runner result."""
+    events = []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    results = [event for event in events if event.get("type") == "result"]
+    if not results:
+        return result(error="failed", detail=f"claude printed no result (exit status {status})")
+    # A task notification can start another turn after a result, so the last result is the run's result.
+    last = results[-1]
+    cost = last.get("total_cost_usd") or 0.0
+    text = last.get("result") if isinstance(last.get("result"), str) else "; ".join(last.get("errors") or [])
+    denied = last.get("permission_denials") or []
+    denials = [
+        f"{item.get('tool_name')}({(item.get('tool_input') or {}).get('command', '')})".replace("()", "")
+        for item in denied
+    ]
+
+    def failed(kind, detail=None):
+        return result(None, cost, kind, detail, denials)
+
+    for event in events:
+        for error in event.get("plugin_errors") or []:
+            return failed("failed", f"plugin {error.get('plugin')} did not load: {error.get('message')}")
+    if last.get("subtype") == "error_max_budget_usd" or last.get("terminal_reason") == "budget_exhausted":
+        return failed("budget", text)
+    rejected = any(
+        event.get("type") == "rate_limit_event" and (event.get("rate_limit_info") or {}).get("status") == "rejected"
+        for event in events
+    )
+    if rejected or USAGE_LIMIT.search(text):
+        return failed("usage-limit", reset_time(events, text))
+    if last.get("api_error_status") in (429, 529):
+        return failed("overload", text)
+    if last.get("is_error") or last.get("subtype") != "success":
+        return failed("failed", text or f"claude ended with {last.get('subtype')}")
+    reply = last.get("structured_output") if schema else json_object(text)
+    if workflow:
+        started = any(
+            item.get("type") == "workflow_agent" and item.get("agentId")
+            for event in events for item in event.get("workflow_progress") or []
+        )
+        stopped = isinstance(reply, dict) and reply.get("status") == "stopped" and WORKFLOW_STOP in str(reply.get("reason"))
+        if not started and any(item.get("tool_name") == "Workflow" for item in denied):
+            return failed("refused", "the Workflow tool was denied")
+        if not started and stopped:
+            return failed("refused", WORKFLOW_STOP)
+    if schema and reply is None:
+        return failed("failed", "the reply has no structured output")
+    return result(reply, cost, None, None, denials)
+
+
+def claude_runner(repo, plugin_dirs, add_dirs, claude="claude"):
+    """Return the runner that calls `claude -p` in `repo`, under the caller's own Claude Code login.
+
+    A review loads the plugins in `plugin_dirs` and may read the directories in `add_dirs`. A judge or a
+    classifier gets no tool at all. `--bare` is never used: it would ignore an OAuth login.
+    """
+
+    def run(step, model, budget, schema, prompt, workflow=False):
+        args = [claude, "-p", prompt, "--model", model, "--max-budget-usd", f"{budget:.2f}",
+                "--permission-mode", "dontAsk", "--output-format", "stream-json", "--verbose"]
+        if schema:
+            args += ["--json-schema", json.dumps(schema)]
+        if step == "review":
+            for path in plugin_dirs:
+                args += ["--plugin-dir", str(path)]
+            for path in add_dirs:
+                args += ["--add-dir", str(path)]
+            args += ["--allowedTools", *REVIEW_TOOLS, *(["Workflow"] if workflow else [])]
+        else:
+            args += ["--tools", ""]
+        try:
+            done = subprocess.run(args, cwd=repo, capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return result(error="failed", detail=f"claude timed out after {TIMEOUT_SECONDS} seconds")
+        except OSError as error:
+            raise Stop(f"cannot run {claude}: {error}")
+        return read_stream(done.stdout, done.returncode, schema, workflow)
+
+    return run
+
+
+def core_plugin_dir(named, land_dir):
+    """Return the daedalus-core plugin directory: the one named, or the one next to this plugin."""
+    land_dir = Path(land_dir)
+    # In a checkout the plugins are siblings. An installed plugin sits in <marketplace>/<plugin>/<version>.
+    found = [Path(named)] if named else [land_dir.parent / "daedalus-core"]
+    found += [] if named else sorted(land_dir.parent.parent.glob("daedalus-core/*"), key=version_of, reverse=True)
+    for path in found:
+        if (path / ".claude-plugin/plugin.json").is_file():
+            if version_of(path) < CORE_VERSION:
+                raise Stop(f"daedalus-core {'.'.join(map(str, version_of(path)))} is too old: "
+                           f"daedalus-land needs {'.'.join(map(str, CORE_VERSION))} or later")
+            return path.resolve()
+    raise Stop("daedalus-core plugin not found: pass --core-plugin-dir or set DAEDALUS_LAND_CORE_PLUGIN_DIR")
+
+
+def version_of(plugin_dir):
+    try:
+        manifest = json.loads((Path(plugin_dir) / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        return tuple(int(part) for part in str(manifest.get("version")).split("."))
+    except (OSError, ValueError):
+        return (0,)
