@@ -200,6 +200,52 @@ class RemovalTest(RecheckCase):
         self.assertEqual(result.state["rounds"][-1]["kind"], "full")
         self.assertEqual((self.finding(result, "F1")["state"], self.finding(result, "F2")["state"]), ("open", "code removed"))
 
+    def test_a_renamed_file_keeps_its_findings_under_the_new_path_with_no_baseline(self):
+        state_file = self.out("r1") / "state.json"
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        state["lastReviewedSha"] = "0123456789abcdef0123456789abcdef01234567"  # a force-push lost the old head
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.repo.git("mv", "src/app.py", "src/calc.py")
+        self.push()
+        still = [rechecked("F1", file="src/calc.py"), rechecked("F2", file="docs/guide.md", line="1", code="Call add(a, b).")]
+
+        result = self.later(replay=[recorded(core_report(recheck=still))])
+
+        self.assertEqual(result.state["rounds"][-1]["kind"], "full")
+        found = self.finding(result)
+        self.assertEqual((found["state"], found["file"], found["line"]), ("open", "src/calc.py", "22"))
+
+    def test_a_snippet_that_lost_one_of_its_lines_is_rechecked_and_not_closed_as_removed(self):
+        state_file = self.out("r1") / "state.json"
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        state["findings"][0].update(line="21-22", code="def add(a, b):\n    return a - b")
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.push(**{"src/app.py": app(ADD[0], TOTAL)})  # the push deleted line 22 and added nothing
+        still = rechecked("F1", "open", line="21", code="def add(a, b):")
+
+        result = self.later(replay=[recorded(core_report(recheck=[still]))])
+
+        self.assertEqual([k["id"] for k in json.loads(result.text("recheck.json"))], ["F1"])
+        found = self.finding(result)
+        self.assertEqual((found["state"], found["line"]), ("open", "21"))
+        self.assertEqual(result.gate["state"], "blocked")
+
+    def test_a_ruled_finding_whose_code_is_gone_closes_as_code_removed_and_its_ruling_ends(self):
+        state_file = self.out("r1") / "state.json"
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        state["findings"][0]["state"] = "accept"
+        state["rulings"] = [{"findingId": "F1", "kind": "accept", "reason": "the caller checks it", "user": "alice",
+                             "commentId": "c1", "time": None, "round": 1}]
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        self.push(**{"src/app.py": app(ADD[0], TOTAL)})
+
+        result = self.later(replay=[])
+
+        self.assertEqual(self.finding(result)["state"], "code removed")
+        self.assertIn("F1: code removed, its accept ruling ends", result.report["notes"])
+        self.assertNotIn("accepted by", result.gate["summary"])
+        self.assertEqual(len(result.state["rulings"]), 1)  # the record of the ruling stays
+
     def test_code_that_was_replaced_is_rechecked_and_not_closed_as_removed(self):
         self.push(**{"src/app.py": app(ADD[0], "    return b - a", TOTAL)})
         still = rechecked("F1", "open", code="return b - a")

@@ -7,11 +7,10 @@ changed are run-to-run variance, so such an answer never closes a finding.
 import re
 
 from .gate import BLOCKING_SEVERITIES
-from .state import OPEN_STATES
+from .state import LINE, OPEN_STATES
 
 FILE_NAME = "recheck.json"
 RESULTS = ("fixed", "open", "refuted", "cannot tell")
-LINE = re.compile(r"\d+(-\d+)?")
 CITATION = re.compile(r"\s*`?(.+?):(\d+)(?:-(\d+))?")
 
 

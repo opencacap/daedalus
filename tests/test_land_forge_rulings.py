@@ -151,6 +151,25 @@ class RulingsSuite:
         self.assertEqual(self.fake.statuses[-1][1:], (
             "passing", "pass: 0 blocking, 0 non-blocking open; F1 (H) dismissed by alice: add() is a test helper"))
 
+    def test_a_round_with_more_report_lines_than_the_publish_step_takes_is_cut_and_still_posted(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED + "print(add(1, 2))\n"})
+        more = [finding(line="23", severity="M", code="print(add(1, 2))", claim=f"Defect {n}.") for n in range(2, 25)]
+        self.round("r2", replay=[recorded(core_report(*more, recheck=[rechecked("F1")])), recorded({"matches": []}, cost=0.01)])
+        self.push(**{"src/app.py": numbered(20) + ADDED + "print(add(1, 2))\nprint(add(3, 4))\n"})
+        self.fake.reply_as("bob", "F1", f"Accepted: {WHY}.")
+        self.fake.reply_as("bob", "F2", "Deferred: tracked in the backlog.")
+        refuted = [rechecked(f"F{n}", "refuted", line="23", code="print(add(1, 2))") for n in range(3, 25)]
+
+        third = self.round("r3", replay=[classified(("accept", WHY), ("defer", "tracked in the backlog")),
+                                         recorded(core_report(recheck=refuted))])
+
+        # Two lines on rulings and 22 on the recheck: the first 18 stay, and the last line counts the rest.
+        self.assertEqual(len(third.report["notes"]), 19)
+        self.assertEqual((third.report["notes"][0], third.report["notes"][-1]), (f"F1: accept by bob — {WHY}", "and 6 more"))
+        self.assertTrue(third.outcome["posted"])
+        self.assertIn("- and 6 more", self.fake.state_body)
+        self.assertEqual(len(self.fake.state["rulings"]), 2)
+
     def test_a_resolved_thread_without_a_ruling_is_reported_and_still_blocks(self):
         self.fake.resolve("F1")
 

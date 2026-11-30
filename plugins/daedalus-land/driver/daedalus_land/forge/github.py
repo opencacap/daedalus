@@ -9,18 +9,12 @@ import urllib.parse
 
 from .. import credential
 from ..gitio import Stop
-from ..state import one_line
-from . import MAX_PAGES, ForgeError, checked_url
+from ..state import finding_marker, one_line
+from . import BRANCH, HUNK, MAX_PAGES, ON_FILE, ON_FILE_LINE, SHA, ForgeError, checked_url
 
 PR_URL = re.compile(r"https://([A-Za-z0-9.-]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)/?")
 COMMENT_ID = re.compile(r"(issues|pulls)/comments/(\d+)")
-SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?")
-BRANCH = re.compile(r"[A-Za-z0-9._/-]+")
-HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
-# A comment on a whole file has no line, so its body ends with the line the finding is about.
-ON_FILE = "\n\n_{} outside the PR's diff, so this comment is on the file._"
-ON_FILE_LINE = re.compile(r"\n\n_Lines? (\d+(?:-\d+)?) (?:is|are) outside the PR's diff, so this comment is on the file\._\s*\Z")
 EDITOR_QUERY = "query($id: ID!) { node(id: $id) { ... on IssueComment { editor { __typename login } } } }"
 THREADS_QUERY = ("query($owner: String!, $repo: String!, $number: Int!, $after: String) { "
                  "repository(owner: $owner, name: $repo) { pullRequest(number: $number) { "
@@ -330,7 +324,7 @@ class GitHub:
                 for raw in self.pages(f"{self.pull}/reviews/{int(posted['id'])}/comments"):
                     comment = on_code(raw)
                     for wanted in on_lines:
-                        if f"<!-- daedalus-land:{wanted['findingId']} -->" in comment["body"]:
+                        if finding_marker(wanted["findingId"]) in comment["body"]:
                             ids[wanted["findingId"]] = {"commentId": comment["id"], "threadId": comment["thread"]}
             for wanted in on_files:
                 anchor = wanted["anchor"]

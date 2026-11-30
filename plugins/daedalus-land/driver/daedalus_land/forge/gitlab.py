@@ -11,9 +11,8 @@ import urllib.parse
 
 from .. import credential
 from ..gitio import Stop
-from ..state import one_line
-from . import MAX_PAGES, ForgeError, checked_url
-from .github import BRANCH, HUNK, ON_FILE, ON_FILE_LINE, SHA
+from ..state import FINDING_MARKER, one_line
+from . import BRANCH, HUNK, MAX_PAGES, ON_FILE, ON_FILE_LINE, SHA, ForgeError, checked_url
 
 MR_URL = re.compile(r"https://([A-Za-z0-9.-]+)/((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+)/-/merge_requests/(\d+)/?")
 # A note on the MR is `notes/<id>`. A note in a thread on code also names its discussion, which a reply needs.
@@ -21,7 +20,6 @@ COMMENT_ID = re.compile(r"(?:discussions/([0-9a-f]{40})/)?notes/(\d+)")
 DISCUSSION = re.compile(r"[0-9a-f]{40}")
 USERNAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 TOKEN_BOT = re.compile(r"(?:project|group)_\d+_bot\w*")  # the user of a project or group access token
-MARKER = re.compile(r"<!-- daedalus-land:(F\d+) -->")
 EDITOR_QUERY = "query($id: NoteID!) { note(id: $id) { lastEditedBy { username } } }"
 COMMENT_LIMIT = 1000000
 STATUS_NAME = "daedalus-land"
@@ -340,7 +338,7 @@ class GitLab:
         by a round that died. Any other draft is a person's unfinished comment: it is never deleted.
         """
         with shaped("a draft note"):
-            drafts = [(int(raw["id"]), MARKER.search(str(raw.get("note") or ""))) for raw in self.pages(f"{self.mr}/draft_notes")]
+            drafts = [(int(raw["id"]), FINDING_MARKER.search(str(raw.get("note") or ""))) for raw in self.pages(f"{self.mr}/draft_notes")]
         for draft, own in drafts:
             if own:
                 self.send("DELETE", f"{self.mr}/draft_notes/{draft}", missing=True)
@@ -382,7 +380,7 @@ class GitLab:
         # Publishing gives the drafts new ids, so the bot's notes are found again by their markers.
         wanted, identity, ids = {comment["findingId"] for comment in block["comments"]}, self.identity(), {}
         for comment in self.comments():
-            marker = MARKER.search(comment["body"])
+            marker = FINDING_MARKER.search(comment["body"])
             if marker and marker[1] in wanted and comment["author"] == identity and comment["thread"] == comment["id"]:
                 ids[marker[1]] = {"commentId": comment["id"], "threadId": comment["thread"]}
         return ids

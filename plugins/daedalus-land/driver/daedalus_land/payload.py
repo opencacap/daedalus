@@ -3,7 +3,7 @@
 An anchor is a path, a side, a line range, and the head SHA. A forge adapter maps it to its own position
 type, with a file-level comment as the fallback. Nothing here knows a forge.
 """
-from .state import neutral, one_line
+from .state import finding_marker, neutral, one_line
 
 VERSION = 1
 
@@ -21,7 +21,7 @@ def comment_body(record, reported):
     """
     parts = [
         f"**{record['id']} ({record['severity']})** — {one_line(reported.get('title') or record['claim'])}",
-        f"<!-- daedalus-land:{record['id']} -->",
+        finding_marker(record["id"]),
         "",
         neutral(record["claim"]),
     ]

@@ -1,7 +1,15 @@
 """Verify that a daedalus-land round that did not finish is `incomplete`, keeps its baseline, and never passes."""
+import os
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from land_fixtures import RoundCase, core_report, finding, numbered, recorded
+from land_fixtures import DRIVER, RoundCase, core_report, finding, numbered, recorded
+
+sys.path.insert(0, str(DRIVER.parent))
+from daedalus_land import gitio  # noqa: E402
 
 STOPPED = {"version": 1, "status": "stopped", "reason": "Review stopped: 'main' and HEAD share no history."}
 NO_LENS_RESULT = core_report(
@@ -85,6 +93,19 @@ class IncompleteRoundTest(FailureCase):
         self.assertEqual(result.state["lastReviewedSha"], head)
         self.assertEqual(result.gate["state"], "pass")
 
+    def test_an_incomplete_full_round_is_run_again_on_its_head_and_never_skipped_into_a_pass(self):
+        head = self.repo.git("rev-parse", "HEAD")
+        self.later(replay=[recorded(core_report())])  # round 2 passes on this head
+        failed = self.later("--full", replay=[recorded(error="usage-limit")], state="r2", name="r3")
+
+        again = self.later(replay=[recorded(core_report())], state="r3", name="r4")
+
+        self.assertEqual(failed.gate["state"], "incomplete")
+        self.assertEqual((again.state["rounds"][-1]["kind"], again.report["reason"]),
+                         ("full", f"the full round on {head[:7]} was incomplete"))
+        self.assertEqual([call["step"] for call in again.report["calls"]], ["review"])
+        self.assertEqual(again.gate["state"], "pass")
+
     def test_an_incomplete_first_round_leaves_no_baseline(self):
         first = self.round("first", replay=[recorded(error="usage-limit")])
 
@@ -92,6 +113,19 @@ class IncompleteRoundTest(FailureCase):
 
         self.assertIsNone(first.state["lastReviewedSha"])
         self.assertEqual([r["kind"] for r in second.state["rounds"]], ["full", "full"])
+
+
+@unittest.skipUnless(os.name == "posix", "the fake git executable needs POSIX exec bits")
+class GitTimeoutTest(unittest.TestCase):
+    def test_a_git_command_that_hangs_stops_the_round(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "git"
+            fake.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+            fake.chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}), \
+                    mock.patch.object(gitio, "GIT_TIMEOUT_SECONDS", 0.2):
+                with self.assertRaisesRegex(gitio.Stop, r"^git status timed out after 0\.2 seconds$"):
+                    gitio.git(tmp, "status", check=False)
 
 
 class OverloadTest(FailureCase):

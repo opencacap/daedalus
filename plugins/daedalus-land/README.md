@@ -357,6 +357,7 @@ GitLab CI:
 This directory is also what gets posted. A round without `--dry-run` writes the same files to a temporary directory and publishes that directory, and the publish job of a CI setup will publish the directory that the review job wrote. Publishing reads `payload.json`, `state.json`, `gate.json`, and the notes of `round.json`. It treats them as untrusted, because the job that wrote them ran a model on untrusted code. Before any request it checks that:
 
 - each file is a JSON object of at most 4 MB, and the block has at most 300 comments;
+- the round has at most 20 notes and 20 reasons. A round cuts its own lists to that: it keeps the first lines and ends with `and N more`;
 - the payload, its block, each comment, and each anchor have the keys of their shape and no other;
 - the head is a commit SHA, and every anchor is on it, with a relative path and a line range;
 - every finding comment holds its own `F<n>` marker and no other HTML comment, has at most 10,000 characters, and fits in a forge comment;
@@ -378,9 +379,10 @@ The state has the shape of the spec: `version`, `revision`, `lastReviewedSha`, `
 
 ## Rounds
 
-- **Full round:** the whole PR diff, `merge-base(target, HEAD)..HEAD`, with every lens. It runs when no round has completed yet, when the last reviewed head cannot be found in the repository (a force-push, a shallow clone), with `--full`, and when someone who may rule asks the bot for it in a comment that mentions it (`@<bot> please review the whole PR again`).
+- **Full round:** the whole PR diff, `merge-base(target, HEAD)..HEAD`, with every lens. It runs when no round has completed yet, when the last reviewed head cannot be fetched (a force-push whose old commit the remote no longer gives), with `--full`, and when someone who may rule asks the bot for it in a comment that mentions it (`@<bot> please review the whole PR again`). A full round that ended `incomplete` runs again as a full round on the same head: the next round is never skipped into a `pass`.
+- **A last reviewed head that the checkout lacks**, as in a CI clone made after a rebase, is fetched once by the driver itself (`git fetch origin <sha>`, with no prompt and a timeout), never by the model session. When the fetch gives the commit, the round stays a delta round. The fetch uses what the checkout's own git can reach. The example CI files keep no credential in the checkout, so on a private repository the fetch fails there and the round is a full round.
 - **Delta round:** the interdiff of the PR diff. The driver compares the PR diff at the last reviewed head with the PR diff now, file by file, by line content and never by line number. A base merge, a rebase that keeps the patch, and a line shift add nothing. A new, deleted, or renamed file is in the delta whole. The code review gets the delta patch through `--diff`, with `--spec none`: delta lines stay `+` or `-`, other added lines become context, other removed lines are dropped, and the context is 3 lines of HEAD around each delta line.
-- **Skipped round:** no file's part of the PR diff changed, and no reply disputes a finding. No review runs, the last result stands, and the gate moves to the new head. New replies are still read, so a ruling takes effect in a skipped round.
+- **Skipped round:** no file's part of the PR diff changed, and no reply disputes a finding. No review runs, the last result stands, and the gate moves to the new head. New replies are still read, so a ruling takes effect in a skipped round. A round that is skipped again on the same head, with no finding and no ruling changed, adds no record to `rounds[]`: it updates the record of the first skip, so a watch loop does not grow the state.
 - **Replies-only round:** no file changed, and a reply disputes an open finding. It is a delta round with the reason `a new dispute` and an empty patch: the code review rechecks the disputed findings and runs no finder.
 - **Findings outside the round's diff** (what the code review calls pre-existing) are counted in the round report and never posted, whatever their severity.
 - `lastReviewedSha` moves to HEAD only when a round completes or is skipped.
@@ -395,9 +397,11 @@ Known limits of the delta:
 
 A finding is known by its id, never by a hash. Each round does three things to keep the ids stable.
 
-**It follows the known findings to HEAD.** A renamed file updates a finding's path (git rename detection between the last reviewed head and HEAD). Code that moved inside its file updates the line: the finding's `code` is looked up in the file with whitespace and line breaks ignored, and of several copies the one nearest to the old line counts. Code moved to another file is not followed.
+**It follows the known findings to HEAD.** A renamed file updates a finding's path (git rename detection between the last reviewed head and HEAD, or over the whole PR diff when there is no baseline). Code that moved inside its file updates the line: the finding's `code` is looked up in the file with whitespace and line breaks ignored, and of several copies the one nearest to the old line counts. Code moved to another file is not followed.
 
-**It closes a finding whose code is gone as `code removed`**, with no recheck: its file is gone, or its code was in the file at the last reviewed head, is not there now, and the push added no line to that file. When the push also added lines to the file, the code may have been rewritten, so the recheck decides. A finding never closes because a round did not report it.
+**It closes a finding whose code is gone as `code removed`**, with no recheck: its file is gone and git sees no rename of it, or its code was in the file at the last reviewed head, no line of it is there now, and the push added no line to that file. When the push also added lines to the file, the code may have been rewritten, and when some lines of a quoted snippet are left, the code is not gone: in both cases the recheck decides, and the finding stays open until the verifier answers. A ruled finding closes the same way, and its ruling ends (`F7: code removed, its accept ruling ends`). A finding never closes because a round did not report it.
+
+With no baseline, a file that the PR itself added and then renamed has no rename that git can see from the target, so its findings close as `code removed`, and that full round posts what is still wrong under the new path, with a new id.
 
 **It matches what the review reports with the known findings of the same file**: open, ruled, withdrawn, and held ones. Matching is one to one.
 
@@ -412,7 +416,7 @@ A finding outside the round that matches nothing is **held**: kept in `held[]` u
 
 - A later finding outside the round that matches a held one counts as known: `2 outside this round: 1 known (1 held), 1 new, not posted`.
 - When a later round reports it inside its diff, it is posted with a new id: `F12: first seen outside the delta in round 3`. A held finding on the target's code stays held in a full round.
-- It is dropped when its code is gone, and oldest first when the state comment passes its size limit: `2 held findings dropped for state size`. Posted findings are never dropped. If the comment is still too long with no held finding left, the round is incomplete.
+- It is dropped when its code is gone, and oldest first when the state comment passes its size limit: `2 held findings dropped for state size`. When no held finding is left, the oldest rounds leave the round history (`Rounds 1 to 12 are no longer kept.`), down to the latest round. Posted findings and rulings are never dropped. If the comment is still too long after that, the round is incomplete.
 - A new C or H outside the round never blocks. The round report says `new H finding outside this round at <file>:<line>: consider a full round`, once: when it comes back it is a known held finding.
 
 ## Recheck
@@ -489,7 +493,7 @@ An incomplete round posts nothing, assigns no id, and leaves `lastReviewedSha` w
 | `review failed: ...` | Anything else: no result, a reply that is not a report, a plugin that did not load, a timeout, a report with no recheck result for a finding it was given. |
 | `matcher judge failed: ...` | The judge call of the matcher failed, or its reply held no answers. |
 | `reply classifier failed: ...` | The classifier call on the new replies failed, or its answer did not label every pair. No review runs. |
-| `state over budget (N of LIMIT characters)` | The state comment is too long even with every held finding dropped. |
+| `state over budget (N of LIMIT characters)` | The state comment is too long even with every held finding and all but the latest round dropped. |
 
 When the Workflow tool is refused or missing before any agent starts, the driver reruns the review once on the skill path, and the round report says so. A failure after an agent has started never falls back.
 
@@ -537,7 +541,7 @@ One model reviews a round: the round's review model is the session model, and th
 
 ## Cost
 
-- The driver passes what is left of the round's budget to each call as `--max-budget-usd`, and it adds up `total_cost_usd` after each call. The costs are Claude Code's estimates at list price.
+- The driver passes what is left of the round's budget to each call as `--max-budget-usd`, and it adds up `total_cost_usd` after each call. The review gets the round's budget less what the reply classifier spent before it. The costs are Claude Code's estimates at list price.
 - **Workflow agents count toward `--max-budget-usd`.** Measured on Claude Code 2.1.326 with a $0.60 cap: the cap stopped the Workflow's running agents and refused the next one at $0.62. Claude Code checks the cap between responses, so a call can pass it by a little. The run then ends as a successful result with no report, and only stderr says `Budget limit reached`; the driver reads that as a budget failure.
 - With very little budget left, the model may refuse to start the review at all. The round is then incomplete with the model's own stop message.
 - Cost on a one-file synthetic PR with `claude-sonnet-5-5`, about a minute each: $0.99 to $1.20 for the full round and $0.89 to $0.96 for a delta round on the Workflow path, and $1.09 for a full round on the skill path. A small review is mostly fixed cost, so a delta round saves money only on a larger PR.

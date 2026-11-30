@@ -90,6 +90,18 @@ class HeldFindingTest(HeldCase):
         self.assertIn("F1: first seen outside the delta in round 1", result.report["notes"])
         self.assertEqual(result.state["rounds"][-1]["outside"], {"known": 0, "held": 0, "new": 0})
 
+    def test_a_round_that_posts_a_held_finding_and_holds_two_more_gives_each_its_own_key(self):
+        self.first()
+        self.push(**{"src/app.py": numbered(21).replace("line 3\n", "line 3 again\n")})
+        other = dict(severity="M", section="pre-existing", lenses=["security"])
+
+        result = self.second(finding(line="5", code="line 5", **other), finding(line="3", severity="M", code="line 3 again"),
+                             finding(line="7", code="line 7", **other))
+
+        self.assertEqual([f["id"] for f in result.state["findings"]], ["F1"])
+        keys = [held["key"] for held in result.state["held"]]
+        self.assertEqual((len(keys), len(set(keys))), (2, 2), keys)
+
     def test_a_held_finding_on_the_targets_code_stays_held_in_a_full_round(self):
         self.first()
 
@@ -155,6 +167,23 @@ class StateBudgetTest(HeldCase):
                 self.assertLessEqual(len(result["comment"]), limit)
                 self.assertTrue(result["report"]["complete"])
                 self.assertEqual(result["gate"]["blocking"], ["F1"])  # a dropped held finding never changes the gate
+
+    def test_the_oldest_rounds_leave_the_history_after_the_held_findings_and_before_the_round_is_incomplete(self):
+        self.state["rounds"] = [{**self.state["rounds"][0], "n": n} for n in range(1, 41)]
+        self.state["rulings"] = [{"findingId": "F1", "kind": "reopen", "reason": "", "user": "bob", "commentId": "c1",
+                                  "time": None, "round": 1}]
+        limit = len(self.later()["comment"]) - 2000  # more than the three held findings take
+
+        result = self.later(limit)
+
+        self.assertEqual(self.held(result), [])
+        self.assertTrue(result["report"]["complete"])
+        self.assertLessEqual(len(result["comment"]), limit)
+        kept = [record["n"] for record in result["state"]["rounds"]]
+        self.assertEqual((kept[-1], kept), (41, list(range(kept[0], 42))))  # the numbering goes on from the newest
+        self.assertTrue(1 < kept[0] < 41, kept)
+        self.assertIn(f"- Rounds 1 to {kept[0] - 1} are no longer kept.", result["comment"])
+        self.assertEqual(result["state"]["rulings"], self.state["rulings"])  # rulings are never dropped
 
     def test_a_state_over_budget_with_no_held_finding_left_makes_the_round_incomplete(self):
         result = self.later(300)

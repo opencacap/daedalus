@@ -9,7 +9,7 @@ from bisect import bisect_right
 
 from . import delta
 from .gitio import show
-from .state import OPEN_STATES
+from .state import ENDED_STATES, OPEN_STATES, RULINGS
 
 CODE_CHARS = 300  # provisional: the code kept in a held record and shown to the judge
 CLAIM_CHARS = 500  # provisional: the claim kept in a held record and shown to the judge
@@ -68,15 +68,23 @@ def locate(code, content, near):
     return best
 
 
-def follow(repo, state, old, head, changed):
+def absent(code, content):
+    """Say whether no line of the quoted `code` is left in the file text `content`."""
+    text = norm(content)
+    return not any(line and line in text for line in map(norm, str(code or "").split("\n")))
+
+
+def follow(repo, state, old, head, changed, base):
     """Move the findings and held findings in `state` to where their code is at `head`.
 
-    A renamed file updates the path, and code that moved inside its file updates the line. An open finding whose
-    code is gone closes as `code removed`: its file is gone, or its code was at `old`, is not at `head`,
-    and the push added no line to the file. Returns the lines for the round report, and the ids of the
-    findings whose code was at `old` and is not at `head` in that form.
+    A renamed file updates the path, and code that moved inside its file updates the line. Renames are those
+    git sees since `old`, the last reviewed head, or with no baseline those of the PR diff, from `base`.
+    An open or ruled finding whose code is gone closes as `code removed`: its file is gone, or its code was
+    at `old`, no line of it is at `head`, and the push added no line to the file. A snippet that lost only
+    some of its lines, or that the push may have rewritten, is left to the recheck. Returns the lines for
+    the round report, and the ids of the findings whose code was at `old` and is not at `head` in that form.
     """
-    moved = delta.renames(repo, old, head) if old else {}
+    moved = delta.renames(repo, old or base, head)
     lines, edited, texts = [], set(), {}
 
     def text(rev, path):
@@ -85,7 +93,7 @@ def follow(repo, state, old, head, changed):
         return texts[rev, path]
 
     held = []
-    live = [f for f in state["findings"] if f["state"] not in ("fixed", "code removed")]
+    live = [f for f in state["findings"] if f["state"] not in ENDED_STATES]
     for item in live + state["held"]:
         posted = "id" in item
         was_at, near = item["file"], int(item["line"].partition("-")[0])
@@ -95,10 +103,13 @@ def follow(repo, state, old, head, changed):
         before = old and locate(item["code"], text(old, was_at), near)
         if here:
             item["line"] = str(here[0]) if here[0] == here[1] else f"{here[0]}-{here[1]}"
-        gone = now is None or (before and not here and changed["added"].get(item["file"]) == 0)
-        if gone and posted and item["state"] in OPEN_STATES:
+        gone = now is None or (before and not here and changed["added"].get(item["file"]) == 0
+                               and absent(item["code"], now))
+        if gone and posted and item["state"] in OPEN_STATES + RULINGS:
+            # A ruling ends when its finding closes as `code removed`. Its record stays in `rulings[]`.
+            ended = f", its {item['state']} ruling ends" if item["state"] in RULINGS else ""
             item["state"] = "code removed"
-            lines.append(f"{item['id']}: code removed")
+            lines.append(f"{item['id']}: code removed{ended}")
         elif before and not here and posted:
             edited.add(item["id"])
         if not posted and not gone:
@@ -135,7 +146,7 @@ def tier1(new, known):
 
 def known(state):
     """Return what a reported finding can be matched with, by key: open, ruled, withdrawn, and held findings."""
-    live = [(f["id"], f) for f in state["findings"] if f["state"] not in ("fixed", "code removed")]
+    live = [(f["id"], f) for f in state["findings"] if f["state"] not in ENDED_STATES]
     return live + [(h["key"], h) for h in state["held"]]
 
 

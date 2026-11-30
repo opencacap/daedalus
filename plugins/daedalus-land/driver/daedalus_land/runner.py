@@ -4,7 +4,8 @@
 
 `step` is `review`, `judge`, or `classify`. `budget` is the round budget that is left, in USD. `schema` is
 a JSON schema for the reply, or None when the step's reply is a `daedalus-core:code-review --json` report.
-`error` is None or one of ERROR_KINDS, and `detail` explains it. `cost` is always the call's cost in USD.
+`error` is None, `budget`, `usage-limit`, `overload`, `refused`, or `failed`, and `detail` explains it. `cost`
+is always the call's cost in USD.
 """
 import datetime
 import json
@@ -17,7 +18,6 @@ from pathlib import Path
 
 from .gitio import Stop, git
 
-ERROR_KINDS = ("budget", "usage-limit", "overload", "refused", "failed")
 # The only built-in tools a review session has. Without this, the model has every tool that needs no
 # permission, such as ScheduleWakeup, which keeps `claude -p` open and reruns the review later.
 SESSION_TOOLS = ("Bash", "Read", "Glob", "Grep", "Agent", "Skill")

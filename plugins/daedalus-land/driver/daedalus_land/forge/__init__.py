@@ -43,12 +43,13 @@ credential in a URL, an error, or a log.
 """
 import http.client
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from ..gitio import Stop
+from ..gitio import SHA, Stop  # noqa: F401  (SHA: for the adapters)
 
 OPERATIONS = ("identity", "pull_request", "commits", "comments", "replies", "resolved", "permission", "last_editor",
               "read_comment", "post_note", "post_block", "edit_comment", "reply", "set_status", "link")
@@ -62,6 +63,12 @@ WRITE_INTERVAL_SECONDS = 1.0  # between two writes: GitHub allows about 80 a min
 MAX_PAGES = 50  # of 100 items each
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
+# What both adapters check or write in the same way.
+BRANCH = re.compile(r"[A-Za-z0-9._/-]+")
+HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+# A comment on a whole file has no line, so its body ends with the line the finding is about.
+ON_FILE = "\n\n_{} outside the PR's diff, so this comment is on the file._"
+ON_FILE_LINE = re.compile(r"\n\n_Lines? (\d+(?:-\d+)?) (?:is|are) outside the PR's diff, so this comment is on the file\._\s*\Z")
 
 
 class ForgeError(Stop):

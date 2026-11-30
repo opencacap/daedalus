@@ -3,7 +3,7 @@ import json
 import re
 import unittest
 
-from land_fixtures import RoundCase, core_report, finding, recorded, rechecked
+from land_fixtures import Repo, RoundCase, core_report, finding, recorded, rechecked, run_round
 
 BASE = [f"line {i}" for i in range(1, 21)]
 
@@ -68,6 +68,15 @@ class SkippedRoundTest(DeltaCase):
 
         self.assertNotEqual(self.repo.git("rev-parse", "HEAD"), self.reviewed)
         self.assert_skipped(result, self.repo.git("rev-parse", "HEAD"))
+
+    def test_a_skipped_round_repeated_on_one_head_adds_no_round_record(self):
+        self.later()  # round 2 is skipped: nothing changed since round 1
+
+        again = self.round("r3", replay=[], state="r2")
+
+        self.assertEqual([(r["n"], r["kind"]) for r in again.state["rounds"]], [(1, "full"), (2, "skipped")])
+        self.assertEqual((again.report["round"], again.payload["round"], again.state["revision"]), (2, 2, 3))
+        self.assertEqual(again.gate["state"], "pass")
 
     def test_a_round_written_over_the_last_one_leaves_no_stale_patch(self):
         self.push(**{"src/app.py": text(inserted(self.first, "line 1", "top"))})
@@ -265,6 +274,25 @@ class DeltaRoundTest(DeltaCase):
         self.assertEqual(result.report["reason"], "requested with --full")
         self.assertNotIn("--diff", call["prompt"])
         self.assertIn("--spec docs/spec.md", call["prompt"])
+
+    def test_a_rebase_whose_old_head_the_remote_still_has_stays_a_delta_round(self):
+        self.on_main(**{"docs/new.md": "new\n"})
+        self.repo.git("update-ref", "refs/pull/1/round-1", self.reviewed)  # a forge keeps the commits of a PR
+        self.repo.git("rebase", "-q", "main")
+        self.push(**{"src/app.py": text(inserted(self.first, "line 15", "second B"))})
+        # As in CI: a clone made after the force-push, which never had the last reviewed head.
+        clone = Repo.__new__(Repo)
+        clone.root = self.tmp / "clone"
+        self.repo.git("clone", "-q", "--branch", "pr", self.repo.root.as_uri(), str(clone.root))
+        clone.git("branch", "main", "origin/main")
+        with self.assertRaises(AssertionError):
+            clone.git("cat-file", "-e", self.reviewed)
+
+        result = run_round(clone, self.out("r2"), replay=[recorded(core_report())], state=self.out("r1"))
+
+        self.assertEqual(result.done.returncode, 0, result.done.stderr)
+        self.assertEqual((result.report["kind"], result.report["reason"]), ("delta", f"changes since {self.reviewed[:7]}"))
+        self.assertEqual(result.report["delta"]["lines"], 1)
 
     def test_a_last_reviewed_head_that_cannot_be_fetched_gives_a_full_round(self):
         state_file = self.out("r1") / "state.json"

@@ -295,6 +295,15 @@ class DisputeTest(RulingsCase):
         self.assertEqual(result.payload["replies"], [{"findingId": "F1", "body": (
             "Rechecked F1 after the reply by bob: kept open. src/app.py:22 — add(1, 2) still returns -1.")}])
 
+    def test_the_review_gets_the_round_budget_less_what_the_classifier_spent(self):
+        asked = recorded({"pairs": [{"pair": 1, "kind": "dispute", "reason": ""}]}, cost=0.5)
+
+        result = self.later(reply("bob", self.REPLY, thread="t1"),
+                            replay=[asked, recorded(core_report(recheck=[rechecked("F1")]))])
+
+        self.assertEqual([(call["step"], call["budgetUsd"]) for call in result.report["calls"]],
+                         [("classify", 15), ("review", 14.5)])
+
     def test_a_refuted_finding_is_withdrawn_at_m_and_only_proposed_for_withdrawal_at_h(self):
         guide = dict(file="docs/guide.md", line="1", code="Call add(a, b).")
         report = core_report(recheck=[rechecked("F1", "refuted"), rechecked("F2", "refuted", **guide)])

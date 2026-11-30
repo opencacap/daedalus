@@ -4,28 +4,19 @@ A round reads the state and returns the next state, the block payload, the gate,
 and a round report. It writes nothing but the delta patch, and it reaches a model only through the runner.
 """
 import copy
+import itertools
 import json
-import re
 import shlex
 from pathlib import Path
 
 from . import config, delta, gate, matching, payload, recheck, rulings
 from . import state as states
-from .gitio import Stop, commit, merge_base
-from .state import money
+from .gitio import Stop, commit, fetch, merge_base
+from .state import brief, money
 
-LINE = re.compile(r"\d+(-\d+)?")
-SEVERITIES = ("C", "H", "M", "L")
 PATCH_NAME = "delta.patch"
-REASON_CHARS = 300  # provisional: the longest reason or note, which may quote a model
 OVERLOAD_RETRIES = 2  # provisional: reruns of an overloaded call, on top of Claude Code's own retries
 NO_SPEC_STOP = "Review stopped: no spec found"  # how the code review stops when it is given no spec and finds none
-
-
-def brief(text):
-    """Return a reason or a note on one line, with no marker in it, and cut to REASON_CHARS."""
-    text = states.one_line(text)
-    return text if len(text) <= REASON_CHARS else text[:REASON_CHARS - 1] + "…"
 
 
 def reported_findings(report):
@@ -34,9 +25,9 @@ def reported_findings(report):
     if not isinstance(found, list):
         return None
     for item in found:
-        if not isinstance(item, dict) or item.get("severity") not in SEVERITIES:
+        if not isinstance(item, dict) or item.get("severity") not in states.SEVERITIES:
             return None
-        if not isinstance(item.get("file"), str) or not item["file"] or not LINE.fullmatch(str(item.get("line"))):
+        if not isinstance(item.get("file"), str) or not item["file"] or not states.LINE.fullmatch(str(item.get("line"))):
             return None
     return found
 
@@ -66,14 +57,16 @@ def record(reported, number, round_number):
 
 
 def review(runner, prompt, model, budget, path, calls):
-    """Run the code review within `budget` and return its report, why the round is incomplete, and notes.
+    """Run the code review within what `calls` left of `budget`, and return its report, why the round is
+    incomplete, and notes.
 
     A Workflow refused before any agent started is rerun once on the skill path. A review that names no
     spec and stops because the review config leads to none is rerun once with `--spec none`. An overloaded
     call is retried OVERLOAD_RETRIES times. Every call is appended to `calls`. A round that is incomplete
     posts nothing, so its report comes back with no finding.
     """
-    nothing, notes, overloads, spent = {"findings": []}, [], 0, 0.0
+    # The classifier ran before the review, and what it spent is gone from the round's budget.
+    nothing, notes, overloads, spent = {"findings": []}, [], 0, sum(call["costUsd"] for call in calls)
     while True:
         workflow = path == "workflow"
         reply = runner("review", model, budget - spent, None, prompt + (" --workflow" if workflow else ""), workflow)
@@ -152,6 +145,7 @@ def absorb(state, reported, matches, number):
     known = dict(matching.known(state))
     new, lines, again, seen = [], [], set(), []
     count = {"known": 0, "held": 0, "new": 0}
+    held_number = itertools.count(1)  # a round may post one held finding and hold another: no key is given twice
 
     def post(found):
         item = record(found, state["nextFindingNumber"], number)
@@ -166,7 +160,7 @@ def absorb(state, reported, matches, number):
         if old is None and inside:
             key, outcome = post(found), "posted"
         elif old is None:
-            key, outcome = f"h{number}.{len(state['held']) + 1}", "held"
+            key, outcome = f"h{number}.{next(held_number)}", "held"
             state["held"].append(matching.held(found, key, number))
             count["new"] += 1
             if severity in gate.BLOCKING_SEVERITIES:
@@ -210,17 +204,22 @@ def plan(repo, target, state, base, head, full, disputed):
     """Decide the round's kind and say why. Returns the interdiff too, and the last reviewed head when it can be read.
 
     `full` says who or what asked for a full round, if anything did. With no baseline, everything the PR
-    changes is new to the review, so the whole PR diff is the delta.
+    changes is new to the review, so the whole PR diff is the delta. A last reviewed head that the checkout
+    lacks, as in a clone made after a rebase, is asked of the remote once.
     """
     old = state["lastReviewedSha"]
-    old_base = merge_base(repo, target, old) if old and commit(repo, old) else None
+    old_base = merge_base(repo, target, old) if old and (commit(repo, old) or fetch(repo, old)) else None
     changed = delta.interdiff(repo, old_base or base, old if old_base else base, base, head)
+    last = state["rounds"][-1] if state["rounds"] else None
     if full:
         return "full", f"requested {full}", changed, old_base and old
     if not old:
         return "full", "no baseline: no round has completed on this PR", changed, None
     if not old_base:
         return "full", f"no baseline: last reviewed head {old[:7]} cannot be fetched", changed, None
+    if last and last["kind"] == "full" and not last["complete"] and last["head"] == head:
+        # Nothing else remembers that a full round was asked for, and a skip here would pass the gate.
+        return "full", f"the full round on {head[:7]} was incomplete", changed, old
     if not changed["files"] and not disputed:
         return "skipped", f"no new changes since {old[:7]}", changed, old
     return "delta", f"changes since {old[:7]}" if changed["files"] else "a new dispute", changed, old
@@ -241,7 +240,7 @@ def run_round(repo, target, state, options, runner, workdir):
     settings, config_path, notes = config.load(repo, base, head)
     notes = notes + list(options.get("notes") or [])  # what the forge adapter found when the round started
     before, state = state, copy.deepcopy(state)
-    number = len(state["rounds"]) + 1
+    number = states.next_round(state)
     # `reasons` in the options say why the round cannot run at all, such as a state that someone else edited.
     calls, reasons = [], list(options.get("reasons") or [])
     # The classifier runs before the round has a kind, so it gets the smaller of the two budgets.
@@ -256,7 +255,7 @@ def run_round(repo, target, state, options, runner, workdir):
     model = settings["models"]["review"]["full" if kind == "full" else "delta"]
     budget = options.get("budget") or settings["budget"]["fullUsd" if kind == "full" else "deltaUsd"]
 
-    lines, edited = matching.follow(repo, state, old, head, changed)
+    lines, edited = matching.follow(repo, state, old, head, changed, base)
     lines = ruled["lines"] + lines
     due = recheck.due(state["findings"], changed["files"], disputes)
 
@@ -317,12 +316,21 @@ def run_round(repo, target, state, options, runner, workdir):
 
     def close(state, reasons, lines, new, outside_count, replies=None):
         """Add the round to `state`, decide the gate, and return what the round emits and whether its state fits."""
-        # Reasons and notes can quote a model or a runner, and they go into the state comment.
-        reasons, said = [brief(reason) for reason in reasons], [brief(note) for note in notes + lines]
-        complete = not reasons
+        # Reasons and notes can quote a model or a runner, and they go into the state comment. The publish
+        # step takes MAX_NOTES of each, so the round cuts its own lists to that.
+        reasons = states.capped([brief(reason) for reason in reasons])
+        # One place stays free for the line on held findings that were dropped.
+        said = states.capped([brief(note) for note in notes + lines], states.MAX_NOTES - 1)
+        complete, n, spent = not reasons, number, cost
+        last = state["rounds"][-1] if state["rounds"] else {}
+        if (kind == "skipped" and complete and last.get("kind") == "skipped" and last["complete"] and last["head"] == head
+                and all(state[key] == before[key] for key in ("findings", "held", "rulings"))):
+            # The same head was skipped before and nothing happened since: a watch loop adds no record.
+            n, spent = last["n"], last["cost"] + cost
+            state["rounds"].pop()
         state["rounds"].append({
-            "n": number, "head": head, "kind": kind, "complete": complete, "posted": [item["id"] for item, _ in new],
-            "outside": outside_count, "cost": cost,
+            "n": n, "head": head, "kind": kind, "complete": complete, "posted": [item["id"] for item, _ in new],
+            "outside": outside_count, "cost": spent,
             "models": {"review": model} if any(call["step"] == "review" for call in calls) else {},
         })
         if complete:
@@ -339,11 +347,11 @@ def run_round(repo, target, state, options, runner, workdir):
         said += [drop(dropped, "" if dropped == 1 else "s")] if dropped else []
         return fits, {
             "state": state,
-            "payload": payload.build(number, head, new, replies),
+            "payload": payload.build(n, head, new, replies),
             "gate": decided,
             "comment": states.comment_body(state, decided, said),
             "report": {
-                "round": number, "kind": kind, "reason": why, "target": target, "mergeBase": base, "head": head,
+                "round": n, "kind": kind, "reason": why, "target": target, "mergeBase": base, "head": head,
                 "complete": complete, "reasons": reasons, "notes": said, "config": config_path, "path": path,
                 "delta": kind != "full" and {"files": changed["files"], "lines": changed["lines"],
                                              "patch": PATCH_NAME if patch.exists() else None} or None,

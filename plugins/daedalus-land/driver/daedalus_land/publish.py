@@ -16,16 +16,14 @@ import json
 import re
 from pathlib import Path
 
-from . import gate, payload as payloads, rounds, rulings
+from . import gate, payload as payloads
 from . import state as states
 from .forge import ForgeError
-from .gitio import Stop, show
-from .state import CLOSED_STATES, OPEN_STATES, STATE_MARKER
+from .gitio import SHA, Stop, show
+from .state import CLOSED_STATES, FINDING_MARKER, OPEN_STATES, RULINGS, STATE_MARKER, brief, finding_marker
 
-FINDING_MARKER = re.compile(r"<!-- daedalus-land:F(\d+) -->")
 FIRST_LINE = re.compile(r"\*\*F(\d+) \((C|H|M|L)\)\*\* — (.*)")
 CLOSED_LINE = re.compile(rf"({'|'.join(CLOSED_STATES)}) at [0-9a-f]{{7}}")
-SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 FILES = ("payload", "state", "gate", "round")
 # All provisional: see the README.
 MAX_FILE_BYTES = 4 * 1024 * 1024  # one file of a dry-run directory
@@ -107,7 +105,7 @@ def read(adapter, repo=None, identity=None):
     for comment in own:
         marker = FINDING_MARKER.search(comment["body"]) if comment["thread"] == comment["id"] else None
         if marker:
-            marked.setdefault(int(marker[1]), comment)
+            marked.setdefault(int(marker[2]), comment)
     if holder and not state:
         notes.append("the state comment was unreadable: this is a full round, and finding numbers continue")
     elif not holder and marked:
@@ -122,7 +120,7 @@ def read(adapter, repo=None, identity=None):
         if finding and not finding["commentId"]:
             finding.update({"commentId": comment["id"], "threadId": comment["thread"]})
         elif not finding:
-            record = adopted(comment, number, len(state["rounds"]) + 1, repo)
+            record = adopted(comment, number, states.next_round(state), repo)
             if record:
                 state["findings"].append(record)
                 adoptions.append(record["id"])
@@ -169,7 +167,7 @@ def validated(directory, limit):
         only(block, "the block", "body", "comments")
         check(isinstance(block, dict) and isinstance(block.get("body"), str) and isinstance(block.get("comments"), list),
               "the block has no body and comments")
-        check(block["body"] == states.one_line(block["body"]) and 0 < len(block["body"]) <= rounds.REASON_CHARS,
+        check(block["body"] == states.one_line(block["body"]) and 0 < len(block["body"]) <= states.REASON_CHARS,
               "the block's body is not one short line")
         check(0 < len(block["comments"]) <= MAX_BLOCK_COMMENTS, f"the block has no comment, or over {MAX_BLOCK_COMMENTS}")
         for comment in block["comments"]:
@@ -187,7 +185,7 @@ def validated(directory, limit):
                   and 0 < anchor["startLine"] <= anchor["line"], f"{finding_id} has a bad anchor")
             check(isinstance(body, str) and len(body) <= min(MAX_COMMENT_CHARS, limit - states.ID_ROOM_CHARS),
                   f"the comment of {finding_id} is too long")
-            check(body.count("<!--") == 1 and body.count("-->") == 1 and f"<!-- daedalus-land:{finding_id} -->" in body,
+            check(body.count("<!--") == 1 and body.count("-->") == 1 and finding_marker(finding_id) in body,
                   f"the comment of {finding_id} must hold its own marker and no other HTML comment")
 
     check(state.get("version") == states.VERSION and type(state.get("revision")) is int and state["revision"] > 0
@@ -198,7 +196,7 @@ def validated(directory, limit):
           "state.json has no findings and rounds")
     for finding in findings:
         check(isinstance(finding, dict) and isinstance(finding.get("id"), str) and re.fullmatch(r"F[1-9]\d*", finding["id"])
-              and finding.get("state") in OPEN_STATES + CLOSED_STATES and finding.get("severity") in rounds.SEVERITIES
+              and finding.get("state") in OPEN_STATES + CLOSED_STATES and finding.get("severity") in states.SEVERITIES
               and all(key in finding for key in ("commentId", "threadId")), "state.json holds a malformed finding")
     last = history[-1]
     check(last.get("n") == number and last.get("head") == head and last.get("posted") == ids,
@@ -207,12 +205,12 @@ def validated(directory, limit):
           "the block holds a finding that the state does not have, or that is posted already")
 
     reasons = decided.get("reasons")
-    check(isinstance(reasons, list) and len(reasons) <= 20 and all(
-        isinstance(reason, str) and reason == rounds.brief(reason) for reason in reasons), "gate.json has malformed reasons")
+    check(isinstance(reasons, list) and len(reasons) <= states.MAX_NOTES and all(
+        isinstance(reason, str) and reason == brief(reason) for reason in reasons), "gate.json has malformed reasons")
     ruled = state.get("rulings")
     check(isinstance(ruled, list) and all(
-        isinstance(ruling, dict) and ruling.get("kind") in (*rulings.RULINGS, "reopen") and all(
-            isinstance(ruling.get(key), str) and ruling[key] == rulings.brief(ruling[key]) for key in ("findingId", "reason", "user"))
+        isinstance(ruling, dict) and ruling.get("kind") in (*RULINGS, "reopen") and all(
+            isinstance(ruling.get(key), str) and ruling[key] == brief(ruling[key]) for key in ("findingId", "reason", "user"))
         for ruling in ruled), "state.json holds a malformed ruling")
     check(decided == gate.decide(findings, reasons, head, ruled) and state.get("gate") == {"state": decided["state"], "head": head}
           and last.get("complete") is (not reasons), "the gate is not the one the state gives")
@@ -229,9 +227,9 @@ def validated(directory, limit):
         check(isinstance(body, str) and 0 < len(body) <= MAX_REPLY_CHARS and body == states.one_line(body),
               f"the reply to {reply['findingId']} is not one short line")
     notes = report.get("notes")
-    check(isinstance(notes, list) and len(notes) <= 20 and all(isinstance(note, str) for note in notes),
+    check(isinstance(notes, list) and len(notes) <= states.MAX_NOTES and all(isinstance(note, str) for note in notes),
           "round.json has malformed notes")
-    return payload, state, decided, [rounds.brief(note) for note in notes]
+    return payload, state, decided, [brief(note) for note in notes]
 
 
 def state_comment(adapter, state, decided, notes):
@@ -255,7 +253,7 @@ def close_comments(adapter, identity, before, state, head):
         if old and old != new and CLOSED_STATES.count(old) + CLOSED_STATES.count(new) and finding["commentId"]:
             comment = adapter.read_comment(finding["commentId"])
             # The id comes from the state: only the bot's own comment with this finding's marker is edited.
-            if comment and comment["author"] == identity and f"<!-- daedalus-land:{finding['id']} -->" in comment["body"]:
+            if comment and comment["author"] == identity and finding_marker(finding["id"]) in comment["body"]:
                 rest = comment["body"].partition("\n")[2]
                 adapter.edit_comment(comment["id"], f"**{finding['id']} ({finding['severity']})** — "
                                                     f"{new if new in CLOSED_STATES else 'reopened'} at {head[:7]}\n{rest}")
@@ -288,12 +286,10 @@ def publish(adapter, directory):
             # The round that won reviewed this same head, so its status check stands.
             return {"posted": False, "gate": None, "reasons": reasons, "comment": current["comment"]}
     if not reasons:
-        # The round sized its state for this limit. The directory is not trusted, so the same rule runs here,
-        # and a state that would still have to lose a held finding is refused.
+        # The round sized its state for this limit. The directory is not trusted, so it is measured again
+        # here, and a state that would still have to lose a held finding or a round is refused.
         room = states.ID_ROOM_CHARS * len(block["comments"]) if block else 0
-        dropped, fits = states.fit(state, lambda state: states.comment_body(state, decided, notes),
-                                   adapter.comment_limit - room)
-        if dropped or not fits:
+        if len(states.comment_body(state, decided, notes)) > adapter.comment_limit - room:
             reasons.append(f"the state does not fit in a comment of {adapter.comment_limit} characters")
     link = current["comment"] and adapter.link(current["comment"])
     if reasons:

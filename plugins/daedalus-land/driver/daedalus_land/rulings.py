@@ -14,13 +14,11 @@ import re
 from collections import Counter
 
 from . import matching
-from .state import OPEN_STATES, one_line
+from .state import OPEN_STATES, RULINGS, brief, one_line
 
 REPLY_CHARS = 4000  # provisional: what is read of one reply
 MAX_REPLIES = 100  # provisional: the replies read in one round, oldest first; the rest wait for the next round
-REASON_CHARS = 300  # provisional: the longest reason of a ruling, and the longest quote of a verifier
 MAX_LINES = 8  # provisional: the lines on single replies in one round report
-RULINGS = ("accept", "defer", "dismiss")
 KINDS = (*RULINGS, "dispute", "reopen", "none")
 FULL_ROUND = "full round"
 FINDING_ID = re.compile(r"\bF[1-9]\d*\b")
@@ -111,12 +109,6 @@ def sanitize(text):
     for token in GITHUB_TOKENS:
         text = re.sub(token, "[REDACTED_GITHUB_TOKEN]", text)
     return text
-
-
-def brief(text):
-    """Return a reason or a quote on one line, with no marker in it, and cut to REASON_CHARS."""
-    text = one_line(text)
-    return text if len(text) <= REASON_CHARS else text[:REASON_CHARS - 1] + "…"
 
 
 def fetch(adapter, start):
