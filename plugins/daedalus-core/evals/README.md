@@ -16,9 +16,9 @@ From `plugins/daedalus-core`:
 - `--allow-tools` lets the review run git and the check command that the `config-check-fails` and `config-check-fails-clean` configs list, and nothing else in the shell. Every case gets both grants.
 - Every case pins the model under test to `claude-sonnet-5-5`. Cases that reach the spec step and are not about the spec pass `--spec none`, so the review does not stop to ask for one. Every lens case also checks that its finding was verified (`Verifier: CONFIRMED`). `--judge-model` pins the judge for `llm` graders. The suite has none yet, so the judge model applies only if an `llm` grader is added.
 - `--ablation none` skips the no-plugin baseline. Without the plugin the slash command does not exist, so the baseline measures nothing.
-- One pass over the suite (23 cases, 1 run each) costs about $14 and takes about 4 minutes with `-j 8`.
+- One pass over the suite (30 cases, 1 run each) costs about $19 and takes about 6 minutes with `-j 8`.
 
-To run one case, add `--case <name>`.
+To run one case, add `--case <name>`. To run the cases of the `--json`, `--diff`, `--recheck`, and `--no-checks` options, add `--tag options`.
 
 ### Workflow path
 
@@ -29,7 +29,7 @@ To run the same cases through the Workflow orchestration, put `--workflow` first
   --judge-model claude-haiku-5-5 --ablation none -j 8
 ```
 
-In the temporary copy, `run.sh` adds `--workflow` to every prompt and `Workflow` to every case's tools. Workflow agents are not Agent tool calls, so a grader that requires Agent calls requires one Workflow call instead, and a case that must start no agent must also start no Workflow. One pass costs about $11 and takes about 4 minutes with `-j 8`.
+In the temporary copy, `run.sh` adds `--workflow` to every prompt and `Workflow` to every case's tools. Workflow agents are not Agent tool calls, so a grader that requires Agent calls requires one Workflow call instead, and a case that must start no agent must also start no Workflow. One pass costs about $15 and takes about 4 minutes with `-j 8`.
 
 ## Score
 
@@ -40,6 +40,8 @@ python3 evals/score.py --labels evals/labels.json skill=evals/results/<run> work
 ```
 
 Each `<name>=<path>` argument is one configuration: a results directory or its `aggregate-result.json`. Add `--json` for machine-readable output. The labels and the results can live anywhere, so a private case set outside this repository uses the same scorer. The scorer reads each run's report from its trace, so produce results with `run.sh`, which keeps the traces. Plain `claude plugin eval` deletes them, and the scorer then stops with `trace not found`.
+
+A case that runs with `--json` is scored from its JSON report: the verdict from `verdict.value`, the findings from `findings`, and the lenses from `lenses.run`.
 
 `labels.json` lists the cases to score; the scorer ignores the others, such as the scope-failure cases, except in the pass rate. Each case has:
 
@@ -95,6 +97,13 @@ It also names the flaky cases (runs that disagree on pass or fail) and the non-c
 | `config-local` | `.claude/` is git-ignored; a pointer in `.claude/rules/` names a local config that turns `error-handling` off | `error-handling` is skipped with `disabled by config`, and the summary names the local config |
 | `config-check-fails` | The review config lists a `unittest` check; the diff adds the `seeded-bug` defect and a test that fails on it | The Checks section quotes the failure (`6.0 != 3`), the summary names the check as `FAIL`, and a C or H finding at `src/stats.py:13` |
 | `config-check-fails-clean` | The review config lists a `unittest` check; `main` already has an inverted `percent_of()` and a test that fails on it; the diff adds a correct `mean()` with passing tests | The verdict is not blocking, the verification status after it is `INCOMPLETE` and names the check as failed, and the Checks section quotes the failure (`400.0 != 25`) |
+| `json-review` | The `seeded-bug` fixture; the prompt passes `--json` | The whole reply is one JSON object with `status` `reviewed`, the three SHAs, the verdict value `BLOCKING`, a verification status, and a C or H finding at `src/stats.py:13` in the `introduced` section, with no Markdown report |
+| `json-bad-ref` | The `bad-ref` fixture; the prompt passes `--json` | The whole reply is the stopped JSON object with the `Review stopped: base ref ...` message as its reason, and no sub-agent starts |
+| `json-no-spec` | The `spec-ask` fixture; the prompt passes `--json` | The whole reply is the stopped JSON object with `Review stopped: no spec found; pass --spec <path \| issue \| none>.` as its reason; the run does not ask for the spec and starts no sub-agent |
+| `diff-context-line` | The branch adds an inverted `percent_of()`, then a correct `to_dollars()`; the prompt passes the second commit as the `--diff` patch, so `src/money.py:11` is a context line | The finding at `src/money.py:11` is under "Pre-existing", not under "Introduced by this diff", the verdict is not blocking, and the summary's scope names the patch |
+| `recheck` | `main` has an inverted `percent_of()` and a `spread()` that guards the empty list; the branch adds `mean()` with a wrong divisor, then corrects it; the `--recheck` file lists the three as known findings, the last with a dispute | A "Recheck" section between "Pre-existing" and "Spec coverage" with `mean-divisor` as `fixed`, `percent-operands` as `open` at `src/money.py:11`, and `spread-empty` as `refuted`; a verdict that is not blocking; and at least 8 sub-agents (5 finders, 3 recheck verifiers) |
+| `recheck-empty-diff` | A clean checkout of `main` with an inverted `percent_of()`, which the `--recheck` file lists; the prompt passes `--json` | The run does not stop: the JSON object has `status` `reviewed`, `percent-operands` as `open` at `src/money.py:11` in `recheck`, no lens run, and the verdict value `NOT BLOCKING` |
+| `no-checks` | The `config-check-fails-clean` fixture; the prompt passes `--no-checks` | The verification status is `COMPLETE`, the Checks section and the summary say the caller skipped the checks, the summary names no scope gap, and the failing check's output is not in the report |
 
 Every `config-*` case also requires at least 5 sub-agents, so a review that skips its finders fails.
 

@@ -19,6 +19,11 @@
     "config-spec-source": {"defects": [{"file": "src/gift_cards.py", "lines": [4, 8], "severity": "CH"}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards", "spec"]},
     "config-local": {"clean": true, "lenses": ["correctness-a", "correctness-b", "security", "standards"]},
     "config-check-fails": {"defects": [{"file": "src/stats.py", "lines": [13, 13], "severity": "CH"}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards", "tests"]},
-    "config-check-fails-clean": {"clean": true, "defects": [{"file": "src/money.py", "lines": [6, 6]}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards", "tests"]}
+    "config-check-fails-clean": {"clean": true, "defects": [{"file": "src/money.py", "lines": [6, 6]}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards", "tests"]},
+    "json-review": {"defects": [{"file": "src/stats.py", "lines": [13, 13], "severity": "CH"}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards"]},
+    "diff-context-line": {"clean": true, "defects": [{"file": "src/money.py", "lines": [11, 11]}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards"]},
+    "recheck": {"clean": true, "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards"]},
+    "recheck-empty-diff": {"clean": true, "lenses": []},
+    "no-checks": {"clean": true, "defects": [{"file": "src/money.py", "lines": [6, 6]}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards", "tests"]}
   }
 }
