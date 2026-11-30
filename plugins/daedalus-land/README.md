@@ -211,7 +211,7 @@ The bot never approves, requests changes, resolves or unresolves a thread, dismi
 
 In CI, a round runs by itself on each push and each reply, and a project needs three things: the config, one CI file, and its secrets.
 
-**The CI jobs are not wired yet.** The two example files are written against the `--phase review` and `--phase publish` options of the spec, which the driver does not have yet, and the GitLab adapter is not built. Each such place is marked `WIRING` in the files. Nothing in this section has run on a real forge: see the [CI sandbox checklist](#ci-sandbox-checklist).
+**The CI jobs are not wired yet.** The two example files are written against the `--phase review` and `--phase publish` options of the spec, which the driver does not have yet. Each such place is marked `WIRING` in the files. Nothing in this section has run on a real forge: see the [CI sandbox checklist](#ci-sandbox-checklist).
 
 ### Two jobs
 
