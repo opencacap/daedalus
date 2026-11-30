@@ -69,6 +69,16 @@ class SkippedRoundTest(DeltaCase):
         self.assertNotEqual(self.repo.git("rev-parse", "HEAD"), self.reviewed)
         self.assert_skipped(result, self.repo.git("rev-parse", "HEAD"))
 
+    def test_a_round_written_over_the_last_one_leaves_no_stale_patch(self):
+        self.push(**{"src/app.py": text(inserted(self.first, "line 1", "top"))})
+        self.later(replay=[recorded(core_report())])
+        self.repo.commit("Empty commit")
+
+        result = self.round("r2", replay=[], state="r2")  # the /loop line: one directory, round after round
+
+        self.assertEqual(result.state["rounds"][-1]["kind"], "skipped")
+        self.assertFalse((self.out("r2") / "delta.patch").exists())
+
     def test_a_skipped_round_carries_the_gate_forward(self):
         blocked = self.round("r1", replay=[recorded(core_report(finding(line="11")))])
         self.assertEqual(blocked.gate["state"], "blocked")

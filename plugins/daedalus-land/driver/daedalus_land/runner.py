@@ -8,15 +8,19 @@ a JSON schema for the reply, or None when the step's reply is a `daedalus-core:c
 """
 import datetime
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
-from .gitio import Stop
+from .gitio import Stop, git
 
 ERROR_KINDS = ("budget", "usage-limit", "overload", "refused", "failed")
+# The only built-in tools a review session has. Without this, the model has every tool that needs no
+# permission, such as ScheduleWakeup, which keeps `claude -p` open and reruns the review later.
+SESSION_TOOLS = ("Bash", "Read", "Glob", "Grep", "Agent", "Skill")
 # The spec's allowlist, plus `git rev-parse`: Claude Code's built-in read-only set runs core's other scope
 # commands (merge-base, status, ls-files, branch --show-current) in every permission mode, but it refuses
 # `git rev-parse --verify --quiet "<base>^{commit}"`, with which core resolves the base.
@@ -95,7 +99,9 @@ def read_stream(stdout, status, schema, workflow, stderr=""):
             events.append(event)
     results = [event for event in events if event.get("type") == "result"]
     if not results:
-        return result(error="failed", detail=f"claude printed no result (exit status {status})")
+        said = [line.strip() for line in stderr.splitlines() if line.strip()]
+        return result(error="failed", detail=f"claude printed no result (exit status {status})"
+                                             + (f": {said[-1]}" if said else ""))
     # A task notification can start another turn after a result, so the last result is the run's result.
     last = results[-1]
     cost = last.get("total_cost_usd") or 0.0
@@ -157,6 +163,37 @@ def without_dependencies(plugin_dir, into):
     return copy
 
 
+def sandbox_settings(readable):
+    """Return the settings of a review session: every shell command runs in Claude Code's OS sandbox, or not at all.
+
+    The sandbox is the boundary; the allow and deny rules are defense in depth. A sandboxed command can write
+    only in the checkout and the temporary directory, can read nothing under the home directory but
+    `readable`, and reaches no host. Where the sandbox cannot run, Claude Code refuses to start.
+    """
+    return {"sandbox": {
+        "enabled": True,
+        "failIfUnavailable": True,
+        "allowUnsandboxedCommands": False,
+        "autoAllowBashIfSandboxed": False,  # the allowlist still decides which commands run
+        "filesystem": {"denyRead": [str(Path.home())], "allowRead": [str(path) for path in readable]},
+        "network": {"allowedDomains": [], "strictAllowlist": True},
+    }}
+
+
+def session_env():
+    """Return the environment of a `claude` call: git in the session reads no user or system config.
+
+    `--ext-diff` and `--textconv` then have no program to run, and no global attributes file can name one.
+    The checkout's own `.git/config` still applies: keep credentials and programs out of it.
+    """
+    env = {name: value for name, value in os.environ.items()
+           if name != "GIT_EXTERNAL_DIFF" and not name.startswith("GIT_CONFIG_")}
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "2",
+                "GIT_CONFIG_KEY_0": "core.attributesFile", "GIT_CONFIG_VALUE_0": os.devnull,
+                "GIT_CONFIG_KEY_1": "core.excludesFile", "GIT_CONFIG_VALUE_1": os.devnull})
+    return env
+
+
 def claude_runner(repo, plugin_dirs, add_dirs, claude="claude"):
     """Return the runner that calls `claude -p` in `repo`, under the caller's own Claude Code login.
 
@@ -167,8 +204,11 @@ def claude_runner(repo, plugin_dirs, add_dirs, claude="claude"):
 
     copies = tempfile.TemporaryDirectory(prefix="daedalus-land-")  # removed when the runner goes away
     plugin_dirs = [without_dependencies(path, copies.name) for path in plugin_dirs]
+    git_dir = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    settings = Path(copies.name) / "settings.json"
+    settings.write_text(json.dumps(sandbox_settings([repo, git_dir, *add_dirs, copies.name])), encoding="utf-8")
 
-    def run(step, model, budget, schema, prompt, workflow=False, copies=copies):
+    def run(step, model, budget, schema, prompt, workflow=False):
         args = [claude, "-p", prompt, "--model", model, "--max-budget-usd", f"{budget:.2f}",
                 "--permission-mode", "dontAsk", "--output-format", "stream-json", "--verbose", *ISOLATION]
         if schema:
@@ -178,14 +218,16 @@ def claude_runner(repo, plugin_dirs, add_dirs, claude="claude"):
                 args += ["--plugin-dir", str(path)]
             # The review's reference files are in the core plugin, outside the checkout.
             args += ["--add-dir", *map(str, [*add_dirs, plugin_dirs[0]])]
+            args += ["--tools", ",".join(SESSION_TOOLS + (("Workflow",) if workflow else ()))]
             args += ["--allowedTools", *REVIEW_TOOLS, *(["Workflow"] if workflow else [])]
             args += ["--disallowedTools", *DENIED_TOOLS]
+            args += ["--settings", str(settings)]
         else:
             args += ["--tools", ""]
         try:
             with tempfile.TemporaryDirectory() as empty:
-                done = subprocess.run(args, cwd=repo if step == "review" else empty, capture_output=True, text=True,
-                                      timeout=TIMEOUT_SECONDS)
+                done = subprocess.run(args, cwd=repo if step == "review" else empty, env=session_env(),
+                                      capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             return result(error="failed", detail=f"claude timed out after {TIMEOUT_SECONDS} seconds")
         except OSError as error:

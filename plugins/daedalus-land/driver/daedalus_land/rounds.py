@@ -139,10 +139,11 @@ def run_round(repo, target, state, options, runner, workdir):
     budget = options.get("budget") or settings["budget"]["fullUsd" if kind == "full" else "deltaUsd"]
 
     prompt = None
+    patch = Path(workdir) / PATCH_NAME
+    patch.unlink(missing_ok=True)  # the directory may hold an earlier round
     if kind == "full":
         prompt = f"/daedalus-core:code-review {target} --json --spec {options.get('spec') or 'none'}"
     elif kind == "delta" and changed["patch"]:
-        patch = Path(workdir) / PATCH_NAME
         patch.write_text(changed["patch"], encoding="utf-8")
         prompt = f"/daedalus-core:code-review {target} --json --spec none --diff {shlex.quote(str(patch))}"
     elif kind == "delta":

@@ -27,7 +27,10 @@ plugins = [
      "skills": sorted(str(p.relative_to(argv[i + 1])) for p in Path(argv[i + 1]).glob("skills/*/SKILL.md"))}
     for i, arg in enumerate(argv) if arg == "--plugin-dir"
 ]
-(calls / f"argv-{number}.json").write_text(json.dumps({"argv": argv, "cwd": os.getcwd(), "plugins": plugins}))
+settings = json.loads(Path(argv[argv.index("--settings") + 1]).read_text()) if "--settings" in argv else None
+git_env = {name: value for name, value in os.environ.items() if name.startswith("GIT_")}
+(calls / f"argv-{number}.json").write_text(json.dumps(
+    {"argv": argv, "cwd": os.getcwd(), "plugins": plugins, "settings": settings, "git_env": git_env}))
 reply = json.loads((calls / "replies.json").read_text())[number - 1]
 # A real review cites files of the core plugin by the path it was loaded from.
 sys.stdout.write(reply["stdout"].replace("{CORE}", plugins[0]["dir"] if plugins else ""))
@@ -137,6 +140,42 @@ class ClaudeRunnerTest(unittest.TestCase):
         self.assertIn("--strict-mcp-config", argv)
         self.assertNotIn("--mcp-config", argv)
 
+    def test_every_shell_command_of_the_review_runs_in_the_os_sandbox_or_not_at_all(self):
+        self.run_round(stream(INIT, success(core_report())))
+
+        call = self.argv()
+        sandbox = call["settings"]["sandbox"]
+        self.assertEqual({key: sandbox[key] for key in ("enabled", "failIfUnavailable", "allowUnsandboxedCommands",
+                                                        "autoAllowBashIfSandboxed")},
+                         {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+                          "autoAllowBashIfSandboxed": False})
+        # Nothing under the home directory is readable but the checkout, its git directory, the dry-run
+        # directory, and the plugin copies. No host is reachable.
+        self.assertEqual(sandbox["filesystem"]["denyRead"], [str(Path.home())])
+        self.assertEqual(sandbox["filesystem"]["allowRead"],
+                         [str(self.repo.root), str(self.repo.root / ".git"), str(self.tmp / "out"),
+                          str(Path(call["plugins"][0]["dir"]).parent)])
+        self.assertEqual(sandbox["network"], {"allowedDomains": [], "strictAllowlist": True})
+
+    def test_git_in_the_session_reads_no_user_or_system_config_and_has_no_external_diff(self):
+        (self.calls / "replies.json").write_text(json.dumps([{"stdout": stream(INIT, success(core_report()))}]))
+        command = [sys.executable, "-B", str(DRIVER), "--target", "main", "--state-file", str(self.tmp / "none.json"),
+                   "--dry-run", str(self.tmp / "out"), "--core-plugin-dir", str(self.core)]
+        env = {**GIT_ENV, "DAEDALUS_LAND_CLAUDE": str(self.claude), "FAKE_CLAUDE_DIR": str(self.calls),
+               "GIT_EXTERNAL_DIFF": "a-program", "GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig"),
+               "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "diff.external", "GIT_CONFIG_VALUE_0": "a-program"}
+        (self.tmp / "gitconfig").write_text("")
+
+        done = subprocess.run(command, cwd=self.repo.root, env=env, capture_output=True, text=True)
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        git_env = self.argv()["git_env"]
+        self.assertEqual({name: value for name, value in git_env.items() if name.startswith("GIT_CONFIG") or "DIFF" in name}, {
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "2",
+            "GIT_CONFIG_KEY_0": "core.attributesFile", "GIT_CONFIG_VALUE_0": os.devnull,
+            "GIT_CONFIG_KEY_1": "core.excludesFile", "GIT_CONFIG_VALUE_1": os.devnull,
+        })
+
     def test_git_options_that_write_files_read_outside_the_repo_or_run_programs_are_denied(self):
         self.run_round(stream(INIT, success(core_report())))
 
@@ -182,12 +221,20 @@ class ClaudeRunnerTest(unittest.TestCase):
         for flag in ("--plugin-dir", "--add-dir", "--allowedTools"):
             self.assertNotIn(flag, argv)
 
-    def test_the_skill_path_does_not_allow_the_workflow_tool(self):
+    def test_the_review_session_has_only_the_tools_a_code_review_uses(self):
+        # Seen on a real run: with every built-in tool at hand, the model scheduled a wakeup while it
+        # waited for the Workflow, which kept `claude -p` open after the report.
+        self.run_round(stream(INIT, success(core_report())))
+
+        self.assertEqual(self.values(self.argv()["argv"], "--tools"), ["Bash,Read,Glob,Grep,Agent,Skill,Workflow"])
+
+    def test_the_skill_path_does_not_have_the_workflow_tool(self):
         self.run_round(stream(INIT, success(core_report())), args=["--path", "skill"])
 
         argv = self.argv()["argv"]
         self.assertEqual(argv[1], "/daedalus-core:code-review main --json --spec none")
-        self.assertNotIn("Workflow", argv)
+        self.assertEqual(self.values(argv, "--tools"), ["Bash,Read,Glob,Grep,Agent,Skill"])
+        self.assertNotIn("Workflow", self.values(argv, "--allowedTools"))
 
     def test_a_delta_round_lets_the_session_read_the_patch_directory(self):
         self.run_round(stream(INIT, success(core_report())), name="r1")
@@ -252,6 +299,10 @@ class ClaudeRunnerTest(unittest.TestCase):
                 {"stdout": stream(INIT, failure("error_max_turns", errors=["Reached maximum number of turns"])), "status": 1}
             ],
             "review failed: claude printed no result (exit status 1)": [{"stdout": "Error: unknown option\n", "status": 1}],
+            # Where the sandbox cannot run, Claude Code refuses to start, and stderr says why.
+            "review failed: claude printed no result (exit status 1): Error: the sandbox is not available": [
+                {"stdout": "", "stderr": "Starting.\nError: the sandbox is not available\n\n", "status": 1}
+            ],
             "review failed: the reply is not a code review report": [stream(INIT, allowed, success("I could not do it."))],
             "review failed: plugin daedalus-core did not load: dependency missing": [stream(
                 {**INIT, "plugin_errors": [{"plugin": "daedalus-core", "type": "dependency", "message": "dependency missing"}]},
@@ -295,6 +346,20 @@ class ClaudeRunnerTest(unittest.TestCase):
 
         self.assertEqual(result.report["calls"][0]["denials"],
                          ["Bash(git status --porcelain)", "Read(/etc/hosts)", "Agent"])
+
+    def test_the_newest_installed_core_plugin_is_found_in_the_plugin_cache(self):
+        sys.path.insert(0, str(DRIVER.parent))
+        self.addCleanup(sys.path.remove, str(DRIVER.parent))
+        from daedalus_land.runner import core_plugin_dir
+
+        cache = self.tmp / "cache/daedalus"
+        for version in ("0.8.0", "0.10.0", "0.9.1"):
+            manifest = cache / "daedalus-core" / version / ".claude-plugin/plugin.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"name": "daedalus-core", "version": version}))
+        (cache / "daedalus-land/0.1.0").mkdir(parents=True)
+
+        self.assertEqual(core_plugin_dir(None, cache / "daedalus-land/0.1.0"), cache / "daedalus-core/0.10.0")
 
     def test_a_core_plugin_without_the_json_option_stops_the_round(self):
         (self.core / ".claude-plugin/plugin.json").write_text('{"name": "daedalus-core", "version": "0.7.0"}')

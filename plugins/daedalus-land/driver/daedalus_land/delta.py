@@ -10,7 +10,7 @@ from collections import Counter
 from .gitio import Stop, git, show
 
 CONTEXT = 3  # lines of HEAD kept around each delta line
-DIFF = ("diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-M")
+DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-M")
 HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 # Header lines that say what happened to the file as a whole, apart from its changed lines.
 FILE_CHANGE = ("new file mode", "deleted file mode", "rename from", "old mode", "new mode")
