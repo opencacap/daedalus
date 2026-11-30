@@ -24,7 +24,9 @@ Pass the arguments through as they are. When the request is in plain language, m
 | the skill path, or "no workflow" | `--path skill` |
 | a spec for a full round | `--spec <path, issue reference, or none>` |
 
-This version has no forge adapter. It runs only as a dry run from a state file: `--dry-run <dir> --state-file <path> --target <target branch>`. With a PR or MR URL and no `--state-file`, the driver stops and says so; relay that. For the next round of the same PR, the state file is `state.json` in the previous round's dry-run directory.
+With a GitHub pull request URL, the driver reads the PR, posts the round with the credential that the repository's config names, and sets the status check. With `--dry-run <dir>` it reads the PR and writes nothing to GitHub. Never pass a token, and never set one in the environment: when the driver says that no credential is configured, relay that.
+
+Without a URL, the driver runs only as a dry run from a state file: `--dry-run <dir> --state-file <path> --target <target branch>`. For the next round of the same PR, the state file is `state.json` in the previous round's dry-run directory. A GitLab merge request URL is not supported yet; the driver stops and says so.
 
 ## 2. Run it
 
@@ -38,7 +40,8 @@ A round can take several minutes. If your shell tool cannot wait that long, run 
 
 ## 3. Report
 
-- **Exit status 0:** the round ran. Reply with the driver's first line, which is the round and the gate (`pass`, `blocked`, or `incomplete`, with the reasons), and the dry-run directory. Name its files when the person asked for a preview: `payload.json`, `state-comment.md`, `state.json`, `gate.json`, `round.json`.
+- **Exit status 0:** the round ran. Reply with the driver's first line, which is the round and the gate (`pass`, `blocked`, or `incomplete`, with the reasons), and its second line: the link to the state comment, or the dry-run directory. Name the directory's files when the person asked for a preview: `payload.json`, `state-comment.md`, `state.json`, `gate.json`, `round.json`.
+- **Exit status 1:** the round ran and was not posted, or not in full. Reply with the driver's message, which follows `land.py:`.
 - **Exit status 2:** the round could not start. Reply with the driver's message, which follows `land.py:`.
 
 Do not retry an `incomplete` round by yourself, do not raise the budget unless the person asks, and do not offer to fix findings.
