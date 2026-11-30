@@ -95,7 +95,7 @@ def main(argv=None):
         if args.pr:
             adapter, start, target = begin(repo, args.pr, args.target)
             before = start["state"]
-            options.update(notes=start["notes"], reasons=start["reasons"])
+            options.update(notes=start["notes"], reasons=start["reasons"], stateLimit=adapter.comment_limit)
         # Without --dry-run the round is still written to a directory, and that directory is what is posted.
         with tempfile.TemporaryDirectory(prefix="daedalus-land-round-") as scratch:
             out = Path(args.dry_run or scratch).resolve()

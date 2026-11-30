@@ -32,7 +32,6 @@ MAX_FILE_BYTES = 4 * 1024 * 1024  # one file of a dry-run directory
 MAX_BLOCK_COMMENTS = 300  # new findings in one round
 MAX_COMMENT_CHARS = 10_000  # one finding comment, whatever the forge takes
 MAX_PATH_CHARS = 1024
-ID_ROOM_CHARS = 160  # what the ids of one posted finding add to the state comment
 
 
 class Rejected(Stop):
@@ -185,7 +184,7 @@ def validated(directory, limit):
             check(anchor.get("side") in ("new", "old") and anchor.get("headSha") == head
                   and type(anchor.get("startLine")) is int and type(anchor.get("line")) is int
                   and 0 < anchor["startLine"] <= anchor["line"], f"{finding_id} has a bad anchor")
-            check(isinstance(body, str) and len(body) <= min(MAX_COMMENT_CHARS, limit - ID_ROOM_CHARS),
+            check(isinstance(body, str) and len(body) <= min(MAX_COMMENT_CHARS, limit - states.ID_ROOM_CHARS),
                   f"the comment of {finding_id} is too long")
             check(body.count("<!--") == 1 and body.count("-->") == 1 and f"<!-- daedalus-land:{finding_id} -->" in body,
                   f"the comment of {finding_id} must hold its own marker and no other HTML comment")
@@ -261,10 +260,14 @@ def publish(adapter, directory):
         if before["gate"]["head"] == head:
             # The round that won reviewed this same head, so its status check stands.
             return {"posted": False, "gate": None, "reasons": reasons, "comment": current["comment"]}
-    room = ID_ROOM_CHARS * len(block["comments"]) if block else 0
-    # shortcut: one size check with a fixed margin, replace with the state budget when it takes a size limit
-    if not reasons and len(states.comment_body(state, decided, notes)) + room > adapter.comment_limit:
-        reasons.append(f"the state does not fit in a comment of {adapter.comment_limit} characters")
+    if not reasons:
+        # The round sized its state for this limit. The directory is not trusted, so the same rule runs here,
+        # and a state that would still have to lose a held finding is refused.
+        room = states.ID_ROOM_CHARS * len(block["comments"]) if block else 0
+        dropped, fits = states.fit(state, lambda state: states.comment_body(state, decided, notes),
+                                   adapter.comment_limit - room)
+        if dropped or not fits:
+            reasons.append(f"the state does not fit in a comment of {adapter.comment_limit} characters")
     link = current["comment"] and adapter.link(current["comment"])
     if reasons:
         failed = {"state": "incomplete", "head": head, "summary": f"incomplete: {'; '.join(reasons)}",

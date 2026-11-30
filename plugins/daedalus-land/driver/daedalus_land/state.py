@@ -17,6 +17,9 @@ STATE_MARKER = "<!-- daedalus-land:state"
 MARKER = re.compile(r"<!-- daedalus-land:state v1 ([A-Za-z0-9+/=]+) -->\s*\Z")
 OPEN_STATES = ("open", "cannot tell", "withdrawal proposed")
 CLOSED_STATES = ("fixed", "code removed", "withdrawn", "dismiss", "accept", "defer")
+# provisional: the longest state comment, in characters, under GitHub's 65,536. A forge adapter passes its own limit.
+STATE_LIMIT = 60000
+ID_ROOM_CHARS = 160  # provisional: what the comment ids of one posted finding add to the state comment
 
 
 def new_state():
@@ -81,6 +84,19 @@ def load(path):
     if not isinstance(state, dict) or state.get("version") != VERSION:
         raise Stop(f"state file {path} holds no daedalus-land state of version {VERSION}")
     return state
+
+
+def fit(state, body, limit=STATE_LIMIT):
+    """Drop held findings from `state`, oldest first, until the state comment has at most `limit` characters.
+
+    `body(state)` renders the state comment. Returns the number of held findings dropped, and whether the
+    comment fits now. A posted finding is never dropped: a caller makes the round incomplete instead.
+    """
+    dropped = 0
+    while state["held"] and len(body(state)) > limit:
+        state["held"].remove(min(state["held"], key=lambda item: item["firstRound"]))
+        dropped += 1
+    return dropped, len(body(state)) <= limit
 
 
 def money(usd):

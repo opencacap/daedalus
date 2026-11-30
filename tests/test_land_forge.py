@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from land_fixtures import DRIVER, GIT_ENV, Repo, Round, RoundCase, core_report, finding, numbered, recorded
+from land_fixtures import DRIVER, GIT_ENV, Repo, Round, RoundCase, core_report, finding, numbered, rechecked, recorded
 from land_forge_fakes import FAKES
 
 sys.path.insert(0, str(DRIVER.parent))
@@ -35,17 +35,12 @@ def yaml(value, indent=0):
     return "\n".join(lines)
 
 
-def close(directory, finding_id, state):
-    """Rewrite a dry-run directory as the round that closes its only open finding, as a recheck would write it."""
-    files = {name: json.loads((directory / f"{name}.json").read_text(encoding="utf-8")) for name in ("state", "gate")}
-    for found in files["state"]["findings"]:
-        if found["id"] == finding_id:
-            found["state"] = state
-    assert not [found for found in files["state"]["findings"] if found["state"] == "open"]
-    files["gate"].update(state="pass", summary="pass: 0 blocking, 0 non-blocking open", blocking=[])
-    files["state"]["gate"]["state"] = "pass"
-    for name, value in files.items():
-        (directory / f"{name}.json").write_text(json.dumps(value), encoding="utf-8")
+def later(*known, severity="L"):
+    """The replay of a later round on `next_push`: the review rechecks the `known` findings as open and reports
+    one other defect on line 23, and the matcher judge matches it with none of them."""
+    report = core_report(finding(line="23", severity=severity, code="print(add(1, 2))"),
+                         recheck=[rechecked(name) for name in known])
+    return [recorded(report), recorded({"matches": []}, cost=0.01)]
 
 
 class ForgeCase(RoundCase):
@@ -239,7 +234,7 @@ class PublishSuite:
         first_body = self.fake.state_body
         self.next_push()
 
-        second = self.round("r2", replay=[recorded(core_report(finding(line="23", severity="L")))])
+        second = self.round("r2", replay=later("F1"))
 
         self.assertEqual(second.report["kind"], "delta")  # the state came from the PR
         self.assertEqual(self.fake.writes[3:], ["block", "state", "status"])
@@ -251,7 +246,7 @@ class PublishSuite:
     def test_a_state_that_changed_during_the_round_posts_nothing(self):
         self.first_round()
         head = self.next_push()
-        self.review("r2", replay=[recorded(core_report(finding(line="23")))])
+        self.review("r2", replay=later("F1", severity="H"))
         self.fake.advance_state()  # another round finished first
         raced = self.fake.state_body
 
@@ -302,7 +297,7 @@ class PublishSuite:
         self.fake.delete_state()
         self.next_push()
 
-        second = self.round("r2", replay=[recorded(core_report(finding(line="23", severity="L")))])
+        second = self.round("r2", replay=later("F1", "F2"))
 
         self.assertEqual(second.report["kind"], "full")
         self.assertIn("the state comment was deleted", " ".join(second.report["notes"]))
@@ -316,7 +311,7 @@ class PublishSuite:
         self.fake.garble_state()
         self.next_push()
 
-        second = self.round("r2", replay=[recorded(core_report(finding(line="23", severity="L")))])
+        second = self.round("r2", replay=later("F1"))
 
         self.assertEqual(second.report["kind"], "full")
         self.assertEqual(sum("daedalus-land:state" in note["body"] for note in self.fake.notes), 1)
@@ -334,7 +329,8 @@ class PublishSuite:
         self.assertIsNone(self.fake.state)
         self.assertEqual(self.fake.statuses, [(head, "failing", "incomplete: the round could not be posted")])
 
-        second = self.round("r2", replay=[recorded(core_report())])  # this time the review reports nothing
+        still = rechecked("F1", code="    return a - b")
+        second = self.round("r2", replay=[recorded(core_report(recheck=[still]))])  # the review reports nothing new
 
         self.assertEqual(len(self.fake.blocks), 1)  # nothing is posted twice
         adopted, = self.fake.state["findings"]
@@ -349,10 +345,9 @@ class PublishSuite:
     def test_a_finding_that_closes_gets_its_first_line_edited(self):
         self.first_round(finding(line="22", title="add subtracts"))
         head = self.push(**{"src/app.py": numbered(20) + "def add(a, b):\n    return a + b\n"})
-        self.review("r2", replay=[recorded(core_report())])
-        close(self.out("r2"), "F1", "fixed")
+        fixed = rechecked("F1", "fixed", code="return a + b", citation="src/app.py:22 — the operands are added.")
 
-        self.publish("r2")
+        self.round("r2", replay=[recorded(core_report(recheck=[fixed]))])
 
         first, _, rest = self.fake.finding_body("F1").partition("\n")
         self.assertEqual(first, f"**F1 (H)** — fixed at {head[:7]}")
@@ -415,6 +410,18 @@ class PublishSuite:
 
                 self.assertEqual(self.fake.requests, [])
                 (self.out("r1") / file).write_text(original[file], encoding="utf-8")
+
+    def test_a_round_sizes_its_state_for_the_forges_comment_limit(self):
+        limit = self.adapter().comment_limit
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        large = finding(line="22", code=os.urandom(limit).hex())  # random text does not compress
+
+        first = self.round("r1", replay=[recorded(core_report(large))])
+
+        # The round itself is incomplete, so nothing of it is posted, and its state comment still fits.
+        self.assertRegex(first.gate["reasons"][0], rf"^state over budget \(\d+ of {limit} characters\)$")
+        self.assertEqual(self.fake.writes, ["state", "status"])
+        self.assertEqual(self.fake.state["findings"], [])
 
     def test_a_state_too_large_for_a_comment_makes_the_round_incomplete(self):
         self.push(**{"src/app.py": numbered(20) + ADDED})
