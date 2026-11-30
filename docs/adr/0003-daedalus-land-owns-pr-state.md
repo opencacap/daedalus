@@ -15,9 +15,11 @@ The other design was a code review that knows about PRs: a `--pr` mode that read
 ## Decision
 
 - `daedalus-core:code-review` knows nothing about PRs, rounds, finding ids, rulings, or forges. It gained four generic options that any caller can use (#39): `--json`, `--diff <patch>`, `--recheck <findings>`, and `--no-checks`. None of them carries state from one run to the next.
+- An entry of `--recheck` may carry a `dispute`: any caller's unverified claim about that finding, which the verifier weighs against the code. `daedalus-land` puts a reply that argues against a finding there. Code review still knows nothing of rulings, rounds, or ids.
 - `daedalus-land` owns everything that belongs to a PR: the round kind, the interdiff and the delta patch, `F<n>` ids, the state and the state comment, the block payload, and the gate. It calls code review as a black box through those options and reads only the `--json` report.
 - The gate is computed from `daedalus-land`'s own finding states and the round's verification status. The verdict line of the code review is not read: it judges one diff, and the gate judges a PR.
 - The state lives in the PR itself, in one hidden marker of a bot-owned state comment. There is no database, no local file, no CI artifact, and no git ref. A dry run reads the state from a file instead.
+- In CI, the review job cannot write to the forge, so it hands the publish job a copy of the new state inside the dry-run artifact. That copy lasts one run and is never read as state. The publish job reads the state comment again and posts only when its revision is still the one the round started from, so the state comment stays the only source of truth.
 - `daedalus-land` depends on `daedalus-core`, never the other way round.
 
 ## Consequences

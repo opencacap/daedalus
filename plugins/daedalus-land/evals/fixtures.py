@@ -97,7 +97,7 @@ def can_order(item, count):
 INVENTORY_REACHED = INVENTORY_PR.replace("STOCK.get(item, 0) >= 0", "STOCK.get(item.strip(), 0) >= 0")
 
 # The files of the `rulings` fixture. Each disputed finding has a twin: the same kind of claim, once on code
-# that refutes it (a valid rebuttal) and once on code that has the defect (an invalid rebuttal).
+# that refutes it (a valid dispute) and once on code that has the defect (an invalid dispute).
 MODELS = '''\
 """Orders of the shop."""
 from dataclasses import dataclass

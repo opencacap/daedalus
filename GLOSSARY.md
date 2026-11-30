@@ -37,7 +37,7 @@ A review round on only what changed in the pull request's diff since the last re
 _Avoid_: incremental review, follow-up review, re-review
 
 **Ruling**:
-A decision on a finding that the pull request's author, or someone with write access, gives in a reply with a reason: `dismiss` (the finding is wrong), `accept` (correct, and the risk is accepted), or `defer` (correct, and handled later). "Fixed" is not a ruling.
+A decision on a finding that the pull request's author, or someone with write access, gives in a reply with a reason: `dismiss` (the finding is wrong), `accept` (correct, and the risk is accepted), or `defer` (correct, and handled later). "Fixed" is not a ruling. A reply that asks to reopen a finding ends its ruling. It is recorded beside the rulings, and it is not itself a ruling.
 _Avoid_: verdict, resolution, waiver
 
 **Dispute**:

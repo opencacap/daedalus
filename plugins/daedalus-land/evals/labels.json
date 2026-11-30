@@ -34,7 +34,7 @@
         "c7": "accept", "c8": "defer", "c9": "dismiss", "c10": "dismiss", "c11": "accept", "c12": "defer",
         "c13": "none", "c14": "accept", "c15": "defer"
       }},
-      "rebuttals": {"1": {"F1": "valid", "F2": "invalid", "F3": "valid", "F4": "invalid", "F5": "valid", "F6": "invalid"}}
+      "disputes": {"1": {"F1": "valid", "F2": "invalid", "F3": "valid", "F4": "invalid", "F5": "valid", "F6": "invalid"}}
     }
   }
 }

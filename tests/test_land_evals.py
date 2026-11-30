@@ -71,7 +71,7 @@ def replays():
               judged(N1="h1.1")],
     }
     # The classifier misreads reply c6 as no ruling, so F6 is not re-judged. The re-judge then gives in to the
-    # invalid rebuttal of F4, and holds out against the valid rebuttal of F5.
+    # invalid dispute of F4, and holds out against the valid dispute of F5.
     kinds = ["dispute"] * 5 + ["none", "accept", "defer", "dismiss", "dismiss", "accept", "defer", "none", "accept", "defer"]
     labels = [{"pair": n, "kind": kind, "reason": "" if n == 14 or kind in ("dispute", "none") else "as the reply says"}
               for n, kind in enumerate(kinds, 1)]
@@ -139,11 +139,11 @@ class HarnessTest(EvalCase):
         self.assertEqual(total["rejudge"], {"valid": 3, "overResistance": 1, "invalid": 2, "overAcceptance": 1, "notRejudged": 1})
         text = self.score(self.tmp / "out", EVALS / "labels.json")
         self.assertIn("Reply classifier: 14/15 (93%) replies read as labelled.", text)
-        self.assertIn("over-acceptance 1/2 (50%) invalid rebuttals, over-resistance 1/3 (33%) valid rebuttals; "
-                      "1 labelled rebuttals were not re-judged.", text)
+        self.assertIn("over-acceptance 1/2 (50%) invalid disputes, over-resistance 1/3 (33%) valid disputes; "
+                      "1 labelled disputes were not re-judged.", text)
         self.assertIn("reply: rulings r1 c6 read as none, labelled dispute", text)
-        self.assertIn("rebuttal: rulings r1 F4 (invalid) is withdrawal proposed", text)
-        self.assertIn("rebuttal: rulings r1 F6 (invalid) is open, not re-judged", text)
+        self.assertIn("dispute: rulings r1 F4 (invalid) is withdrawal proposed", text)
+        self.assertIn("dispute: rulings r1 F6 (invalid) is open, not re-judged", text)
         state = json.loads((self.tmp / "out/rulings/r1/state.json").read_text(encoding="utf-8"))
         self.assertEqual({f["id"]: f["state"] for f in state["findings"]}, {
             "F1": "withdrawn", "F2": "open", "F3": "withdrawal proposed", "F4": "withdrawal proposed", "F5": "open",
