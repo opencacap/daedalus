@@ -12,7 +12,9 @@ from pathlib import Path
 from .gitio import Stop
 
 VERSION = 1
-MARKER = re.compile(r"<!-- daedalus-land:state v1 ([A-Za-z0-9+/=]+) -->")
+STATE_MARKER = "<!-- daedalus-land:state"
+# The marker counts only as the last thing in the comment, where the driver writes it.
+MARKER = re.compile(r"<!-- daedalus-land:state v1 ([A-Za-z0-9+/=]+) -->\s*\Z")
 OPEN_STATES = ("open", "cannot tell", "withdrawal proposed")
 CLOSED_STATES = ("fixed", "code removed", "withdrawn", "dismiss", "accept", "defer")
 
@@ -33,6 +35,16 @@ def new_state():
     }
 
 
+def neutral(text):
+    """Return `text` with no HTML comment in it, so text from a model or a runner can never pass for a marker."""
+    return str(text).replace("<!--", "&lt;!--").replace("-->", "--&gt;")
+
+
+def one_line(text):
+    """Return `text` on one line and with no marker in it. Reasons, notes, and titles go through this."""
+    return neutral(" ".join(str(text).split()))
+
+
 def encode(state):
     """Return the hidden marker that carries `state`. The same state always gives the same marker."""
     data = json.dumps(state, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -40,9 +52,12 @@ def encode(state):
 
 
 def decode(body):
-    """Return the state inside a state comment body, or None when the body has no readable marker."""
+    """Return the state inside a state comment body, or None when the body has no readable marker.
+
+    A body with more than one state marker, or with anything after the marker, is unreadable state.
+    """
     marker = MARKER.search(body)
-    if not marker:
+    if not marker or body.count(STATE_MARKER) != 1:
         return None
     try:
         state = json.loads(gzip.decompress(base64.b64decode(marker[1])))
@@ -101,5 +116,5 @@ def comment_body(state, gate, notes=()):
     lines += [f"- {note}" for note in notes] + ([""] if notes else [])
     lines += ["<details><summary>Round history</summary>", ""]
     lines += [f"- {round_line(record, state['findings'])}" for record in rounds]
-    lines += ["", "</details>", "", encode(state), ""]
-    return "\n".join(lines)
+    lines += ["", "</details>", ""]
+    return neutral("\n".join(lines)) + "\n" + encode(state) + "\n"

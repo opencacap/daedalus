@@ -131,6 +131,24 @@ class DeltaPatchTest(DeltaCase):
             " line 20",
         ]))
 
+    def test_a_new_copy_of_a_line_the_pr_already_added_is_a_delta_line(self):
+        self.push(**{"src/app.py": text(inserted(self.first, "line 18", "first A"))})
+
+        result = self.later(replay=[recorded(core_report())])
+
+        self.assertEqual(self.patch(result), text([
+            "diff --git a/src/app.py b/src/app.py",
+            "--- a/src/app.py",
+            "+++ b/src/app.py",
+            "@@ -17,5 +17,6 @@",
+            " line 16",
+            " line 17",
+            " line 18",
+            "+first A",
+            " line 19",
+            " line 20",
+        ]))
+
     def test_a_new_file_is_in_the_delta_whole(self):
         self.push(**{"src/new.py": "one\ntwo\n"})
 
@@ -183,6 +201,9 @@ class DeltaPatchTest(DeltaCase):
         self.assertEqual(result.report["delta"], {"files": ["docs/notes.md"], "lines": 0, "patch": None})
         self.assertEqual(result.report["calls"], [])
         self.assertEqual(result.state["lastReviewedSha"], head)
+        note = "this push only removed lines the PR had added: no finder ran, and no open finding was rechecked"
+        self.assertEqual(result.report["notes"], [note])
+        self.assertIn(note, result.text("state-comment.md"))
 
 
 class DeltaRoundTest(DeltaCase):

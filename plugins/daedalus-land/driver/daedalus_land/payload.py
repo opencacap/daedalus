@@ -3,6 +3,8 @@
 An anchor is a path, a side, a line range, and the head SHA. A forge adapter maps it to its own position
 type, with a file-level comment as the fallback. Nothing here knows a forge.
 """
+from .state import neutral, one_line
+
 VERSION = 1
 
 
@@ -13,16 +15,19 @@ def anchor(finding, head):
 
 
 def comment_body(record, reported):
-    """Return a finding's comment. Its first line is the state line, which the bot edits when the finding closes."""
+    """Return a finding's comment. Its first line is the state line, which the bot edits when the finding closes.
+
+    The finding's text comes from a model, so the only HTML comment in the body is the finding's own marker.
+    """
     parts = [
-        f"**{record['id']} ({record['severity']})** — {reported.get('title') or record['claim']}",
+        f"**{record['id']} ({record['severity']})** — {one_line(reported.get('title') or record['claim'])}",
         f"<!-- daedalus-land:{record['id']} -->",
         "",
-        record["claim"],
+        neutral(record["claim"]),
     ]
     for label, key in (("Failure", "failure"), ("Fix", "fix"), ("Rule", "rule")):
         if reported.get(key):
-            parts += ["", f"**{label}:** {reported[key]}"]
+            parts += ["", f"**{label}:** {neutral(reported[key])}"]
     return "\n".join(parts)
 
 

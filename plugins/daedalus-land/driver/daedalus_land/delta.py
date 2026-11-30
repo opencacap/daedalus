@@ -53,18 +53,24 @@ def changed_lines(entry):
 
 
 def file_patch(repo, head, path, entry, known):
-    """Return the delta patch of one file and its number of delta lines. `known` holds the old PR diff's lines.
+    """Return the delta patch of one file and its number of delta lines. `known` counts the old PR diff's lines.
 
     Delta lines stay `+` or `-`. Other `+` lines are plain HEAD lines, so they become context. Other `-`
     lines are dropped. The `-` side therefore no longer matches the merge base: the patch is for reading,
     not for `git apply`.
     """
-    plus, minus = set(), {}
+    plus, minus, known = set(), {}, Counter(known)
+
+    def is_delta(signed):
+        # Each copy of a line beyond its count in the old PR diff is a delta line, the first copies being the known ones.
+        known[signed] -= 1
+        return known[signed] < 0
+
     for hunk in entry["hunks"]:
         # With no added line, git gives the HEAD line the removal comes after.
         before = hunk["start"] if hunk["count"] else hunk["start"] + 1
-        minus.setdefault(before, []).extend(line for line in hunk["minus"] if "-" + line not in known)
-        plus.update(hunk["start"] + i for i, line in enumerate(hunk["plus"]) if "+" + line not in known)
+        minus.setdefault(before, []).extend(line for line in hunk["minus"] if is_delta("-" + line))
+        plus.update(hunk["start"] + i for i, line in enumerate(hunk["plus"]) if is_delta("+" + line))
     minus = {before: lines for before, lines in minus.items() if lines}
     if not plus and not minus:
         # A file with no line to show is still named when it changed as a whole: a rename, a mode, a binary.

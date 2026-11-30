@@ -140,13 +140,15 @@ def run_round(repo, target, state, options, runner, workdir):
         prompt = f"/daedalus-core:code-review {target} --json --spec none --diff {shlex.quote(str(patch))}"
     elif kind == "delta":
         # shortcut: no finder runs and nothing is rechecked, upgrade when the recheck of open findings lands
-        notes = notes + ["this push only removed lines the PR had added; no finder ran"]
+        notes = notes + ["this push only removed lines the PR had added: no finder ran, and no open finding was rechecked"]
 
     calls, reasons, report = [], [], {"findings": []}
     if prompt:
         report, reasons, fallback = review(runner, prompt, model, budget, path, calls)
         notes = notes + fallback
     cost = sum(call["costUsd"] for call in calls)
+    # Reasons and notes can quote a model or a runner, and they go into the state comment.
+    reasons, notes = [states.one_line(reason) for reason in reasons], [states.one_line(note) for note in notes]
 
     new, outside_count = [], 0
     for reported in report["findings"]:
