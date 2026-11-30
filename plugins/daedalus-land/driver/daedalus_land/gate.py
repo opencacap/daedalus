@@ -5,14 +5,27 @@ Core's `Verdict:` line is never read. Order: `blocked`, then `incomplete`, then 
 from .state import OPEN_STATES
 
 BLOCKING_SEVERITIES = ("C", "H")
+RULED = {"accept": "accepted", "defer": "deferred", "dismiss": "dismissed"}
 
 
 def listed(findings):
     return ", ".join(f"{f['id']} {f['severity']}" for f in findings)
 
 
-def decide(findings, reasons, head):
-    """Return the gate for `head`. `findings` are the posted findings; `reasons` say why the round is incomplete."""
+def ruled(findings, rulings):
+    """Return the summary's part on rulings: who cleared each C or H finding, and why. The latest ruling counts."""
+    latest = {ruling["findingId"]: ruling for ruling in rulings}
+    return "".join(
+        f"; {f['id']} ({f['severity']}) {RULED[f['state']]} by {latest[f['id']]['user']}: {latest[f['id']]['reason']}"
+        for f in findings
+        if f["severity"] in BLOCKING_SEVERITIES and f["state"] in RULED and latest.get(f["id"], {}).get("kind") == f["state"])
+
+
+def decide(findings, reasons, head, rulings=()):
+    """Return the gate for `head`. `findings` are the posted findings; `reasons` say why the round is incomplete.
+
+    A ruling closes its finding, so a ruled C or H finding does not block, and the summary names who ruled.
+    """
     still_open = [f for f in findings if f["state"] in OPEN_STATES]
     blocking = [f for f in still_open if f["severity"] in BLOCKING_SEVERITIES]
     if blocking:
@@ -28,7 +41,7 @@ def decide(findings, reasons, head):
     return {
         "state": state,
         "head": head,
-        "summary": summary,
+        "summary": summary + ruled(findings, rulings),
         "blocking": [f["id"] for f in blocking],
         "reasons": list(reasons),
     }

@@ -22,6 +22,10 @@ HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 ON_FILE = "\n\n_{} outside the PR's diff, so this comment is on the file._"
 ON_FILE_LINE = re.compile(r"\n\n_Lines? (\d+(?:-\d+)?) (?:is|are) outside the PR's diff, so this comment is on the file\._\s*\Z")
 EDITOR_QUERY = "query($id: ID!) { node(id: $id) { ... on IssueComment { editor { __typename login } } } }"
+THREADS_QUERY = ("query($owner: String!, $repo: String!, $number: Int!, $after: String) { "
+                 "repository(owner: $owner, name: $repo) { pullRequest(number: $number) { "
+                 "reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } "
+                 "nodes { isResolved comments(first: 1) { nodes { databaseId } } } } } } }")
 COMMENT_LIMIT = 65536
 STATUS_CONTEXT = "daedalus-land"
 STATUS_CHARS = 140
@@ -93,7 +97,7 @@ class GitHub:
     def __init__(self, api, web, owner, repo, number, secret, app_id, client, now=time.time):
         self.api, self.client, self.now = api, client, now
         self.graphql = api[:-len("/v3")] + "/graphql" if api.endswith("/api/v3") else api + "/graphql"
-        self.repo_name = repo
+        self.owner, self.repo_name, self.number = owner, repo, number
         self.repo = f"/repos/{owner}/{repo}"
         self.pull = f"{self.repo}/pulls/{number}"
         self.issue = f"{self.repo}/issues/{number}"
@@ -187,16 +191,32 @@ class GitHub:
             seen = dict(zip(("issues", "pulls"), map(int, (cursor or "0/0").split("/"))), strict=True)
         except ValueError:
             raise ForgeError("the reply cursor in the state is not one this adapter wrote") from None
-        new = []
+        replies, start = [], dict(seen)
         for comment in self.comments():
             kind, number = COMMENT_ID.fullmatch(comment["id"]).groups()
-            if int(number) > seen[kind]:
-                new.append((kind, int(number), comment))
-        for kind, number, _ in new:
-            seen[kind] = max(seen[kind], number)
-        replies = [{**comment, "permission": "none" if comment["bot"] else self.permission(comment["author"])}
-                   for _, _, comment in new]
+            if int(number) > start[kind]:
+                # Comments come oldest first, so the ids of each kind grow, and this is the cursor after this reply.
+                seen[kind] = max(seen[kind], int(number))
+                replies.append({**comment, "permission": "none" if comment["bot"] else self.permission(comment["author"]),
+                                "cursor": f"{seen['issues']}/{seen['pulls']}"})
         return replies, f"{seen['issues']}/{seen['pulls']}"
+
+    def resolved(self):
+        """Return the ids of the review threads that are resolved. Only GraphQL reports it."""
+        found, after = [], None
+        with shaped("the review threads"):
+            for _ in range(MAX_PAGES):
+                variables = {"owner": self.owner, "repo": self.repo_name, "number": self.number, "after": after}
+                status, data, _ = self.request("POST", self.graphql, {"query": THREADS_QUERY, "variables": variables}, write=False)
+                if status != 200 or data.get("errors"):
+                    raise ForgeError(f"POST /graphql: HTTP {status}, or a GraphQL error", status)
+                threads = data["data"]["repository"]["pullRequest"]["reviewThreads"]
+                found += [f"pulls/comments/{int(node['comments']['nodes'][0]['databaseId'])}"
+                          for node in threads["nodes"] if node["isResolved"] and node["comments"]["nodes"]]
+                if not threads["pageInfo"]["hasNextPage"]:
+                    return found
+                after = threads["pageInfo"]["endCursor"]
+        raise ForgeError(f"POST /graphql: more than {MAX_PAGES} pages of review threads")
 
     def permission(self, user):
         """Return `write` for admin, maintain, and write access, `read` for read and triage, else `none`."""

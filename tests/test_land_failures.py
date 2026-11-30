@@ -134,6 +134,29 @@ class WorkflowRefusedTest(FailureCase):
         self.assertEqual(result.gate["state"], "incomplete")
 
 
+class SpecTest(FailureCase):
+    NO_SPEC = recorded({"version": 1, "status": "stopped",
+                        "reason": "Review stopped: no spec found; pass --spec <path | issue | none>."}, cost=0.2)
+
+    def prompts(self, result):
+        return [call["prompt"].removesuffix(" --workflow") for call in result.report["calls"]]
+
+    def test_a_full_round_lets_the_review_find_the_spec_and_reruns_once_with_none_when_there_is_none(self):
+        result = self.later("--full", replay=[self.NO_SPEC, recorded(core_report())])
+
+        self.assertEqual(self.prompts(result), ["/daedalus-core:code-review main --json",
+                                                "/daedalus-core:code-review main --json --spec none"])
+        self.assertEqual(result.gate["state"], "pass")
+        self.assertIn("the review config leads to no spec: reran with --spec none, so the spec lens did not run",
+                      result.text("state-comment.md"))
+
+        named = self.later("--full", "--spec", "docs/spec.md", replay=[self.NO_SPEC], name="r3")
+
+        self.assertEqual(self.prompts(named), ["/daedalus-core:code-review main --json --spec docs/spec.md"])
+        self.assertEqual(named.gate["state"], "incomplete")
+        self.assertIn(" --spec none --diff ", self.later(replay=[recorded(core_report())], name="r4").report["calls"][0]["prompt"])
+
+
 class GateOrderTest(FailureCase):
     def test_blocked_comes_before_incomplete(self):
         self.round("r1", replay=[recorded(core_report(finding(line="21", severity="H")))])

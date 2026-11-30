@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import config, credential, forge, publish, rounds, runner, state
+from . import config, credential, forge, publish, rounds, rulings, runner, state
 from .gitio import Stop, commit, git, merge_base
 
 LAND_DIR = Path(__file__).resolve().parents[2]
@@ -79,6 +79,7 @@ def main(argv=None):
     parser.add_argument("--core-plugin-dir", metavar="DIR", default=os.environ.get("DAEDALUS_LAND_CORE_PLUGIN_DIR"),
                         help="the daedalus-core plugin directory (default: the one next to this plugin)")
     parser.add_argument("--replay", metavar="FILE", help="replay recorded runner results instead of calling claude")
+    parser.add_argument("--replies-file", metavar="PATH", help="with --state-file: read the new replies from this file")
     args = parser.parse_args(argv)
     if args.pr and args.state_file:
         parser.error("pass a PR URL or --state-file, not both")
@@ -96,6 +97,13 @@ def main(argv=None):
             adapter, start, target = begin(repo, args.pr, args.target)
             before = start["state"]
             options.update(notes=start["notes"], reasons=start["reasons"], stateLimit=adapter.comment_limit)
+            if not start["reasons"]:
+                options["replies"] = rulings.fetch(adapter, start)
+        elif args.replies_file:
+            try:
+                options["replies"] = json.loads(Path(args.replies_file).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raise Stop(f"replies file {args.replies_file} is missing or is not JSON") from None
         # Without --dry-run the round is still written to a directory, and that directory is what is posted.
         with tempfile.TemporaryDirectory(prefix="daedalus-land-round-") as scratch:
             out = Path(args.dry_run or scratch).resolve()

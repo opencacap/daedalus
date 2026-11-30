@@ -114,7 +114,7 @@ class ClaudeRunnerTest(unittest.TestCase):
         call = self.argv()
         argv = call["argv"]
         self.assertEqual(call["cwd"], str(self.repo.root))
-        self.assertEqual(argv[:2], ["-p", "/daedalus-core:code-review main --json --spec none --workflow"])
+        self.assertEqual(argv[:2], ["-p", "/daedalus-core:code-review main --json --workflow"])
         core, land = call["plugins"]
         self.assertEqual((core["manifest"]["name"], core["skills"]), ("daedalus-core", ["skills/code-review/SKILL.md"]))
         self.assertEqual((land["manifest"]["name"], land["skills"]), ("daedalus-land", ["skills/review/SKILL.md"]))
@@ -232,7 +232,7 @@ class ClaudeRunnerTest(unittest.TestCase):
         self.run_round(stream(INIT, success(core_report())), args=["--path", "skill"])
 
         argv = self.argv()["argv"]
-        self.assertEqual(argv[1], "/daedalus-core:code-review main --json --spec none")
+        self.assertEqual(argv[1], "/daedalus-core:code-review main --json")
         self.assertEqual(self.values(argv, "--tools"), ["Bash,Read,Glob,Grep,Agent,Skill"])
         self.assertNotIn("Workflow", self.values(argv, "--allowedTools"))
 

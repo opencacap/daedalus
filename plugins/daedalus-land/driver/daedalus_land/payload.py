@@ -31,8 +31,11 @@ def comment_body(record, reported):
     return "\n".join(parts)
 
 
-def build(number, head, new):
-    """Return the payload of round `number`. `new` pairs each new finding record with the finding as reported."""
+def build(number, head, new, replies=None):
+    """Return the payload of round `number`. `new` pairs each new finding record with the finding as reported.
+
+    `replies` gives, per finding id, the bot's one reply of the round in that finding's thread.
+    """
     block = None
     if new:
         ids = ", ".join(f"{record['id']} {record['severity']}" for record, _ in new)
@@ -43,4 +46,5 @@ def build(number, head, new):
                 for record, reported in new
             ],
         }
-    return {"version": VERSION, "round": number, "head": head, "block": block}
+    return {"version": VERSION, "round": number, "head": head, "block": block,
+            "replies": [{"findingId": name, "body": one_line(body)} for name, body in (replies or {}).items()]}

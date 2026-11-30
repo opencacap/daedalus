@@ -5,7 +5,7 @@ driver calls only the operations in OPERATIONS, and reads only these shapes:
 
     pull request   {"head", "target", "targetSha", "author", "open", "draft", "fork"}
     comment        {"id", "thread", "author", "bot", "body", "path", "line", "commit", "createdAt"}
-    reply          a comment, plus "permission": "write" | "read" | "none"
+    reply          a comment, plus "permission": "write" | "read" | "none", and "cursor": the cursor after this reply
     anchor         {"path", "side": "new" | "old", "startLine", "line", "headSha"}, as `payload.anchor` builds it
     block          {"body", "comments": [{"findingId", "anchor", "body"}]}, as `payload.build` builds it
     gate state     "pending" | "pass" | "blocked" | "incomplete"
@@ -20,7 +20,9 @@ The operations:
     identity()                          the login of the configured credential
     pull_request()                      the PR
     comments()                          every comment on the PR, oldest first
-    replies(cursor)                     (the comments newer than `cursor`, each with `permission`; the new cursor)
+    replies(cursor)                     (the comments newer than `cursor`, oldest first, each with `permission`
+                                        and its own `cursor`; the cursor after all of them)
+    resolved()                          the ids of the threads that are resolved
     permission(user)                    "write" | "read" | "none"
     last_editor(comment_id)             the login of who last edited a comment, or None when nobody did
     read_comment(comment_id)            one comment, or None when it is gone
@@ -47,7 +49,7 @@ import urllib.request
 
 from ..gitio import Stop
 
-OPERATIONS = ("identity", "pull_request", "comments", "replies", "permission", "last_editor", "read_comment",
+OPERATIONS = ("identity", "pull_request", "comments", "replies", "resolved", "permission", "last_editor", "read_comment",
               "post_note", "post_block", "edit_comment", "reply", "set_status", "link")
 # All provisional: see the README.
 TIMEOUT_SECONDS = 30  # one HTTP call

@@ -6,7 +6,7 @@ a dry-run directory in the write order:
 
     1. validate the directory          (it comes from the job that ran the model, so it is not trusted)
     2. read the state again            (compare-and-swap: a changed revision posts nothing)
-    3. post the block, and edit the first line of each finding that closed
+    3. post the block, edit the first line of each finding that closed or reopened, and post the thread replies
     4. write the state comment
     5. set the status check
 
@@ -16,7 +16,7 @@ import json
 import re
 from pathlib import Path
 
-from . import gate, payload as payloads, rounds
+from . import gate, payload as payloads, rounds, rulings
 from . import state as states
 from .forge import ForgeError
 from .gitio import Stop, show
@@ -31,6 +31,7 @@ FILES = ("payload", "state", "gate", "round")
 MAX_FILE_BYTES = 4 * 1024 * 1024  # one file of a dry-run directory
 MAX_BLOCK_COMMENTS = 300  # new findings in one round
 MAX_PATH_CHARS = 1024
+MAX_REPLY_CHARS = 1000  # the bot's reply in a thread: a fixed sentence and one reason or quote
 
 
 class Rejected(Stop):
@@ -199,9 +200,24 @@ def validated(directory, limit):
     reasons = decided.get("reasons")
     check(isinstance(reasons, list) and len(reasons) <= 20 and all(
         isinstance(reason, str) and reason == rounds.brief(reason) for reason in reasons), "gate.json has malformed reasons")
-    check(decided == gate.decide(findings, reasons, head) and state.get("gate") == {"state": decided["state"], "head": head}
+    ruled = state.get("rulings")
+    check(isinstance(ruled, list) and all(
+        isinstance(ruling, dict) and ruling.get("kind") in (*rulings.RULINGS, "reopen") and all(
+            isinstance(ruling.get(key), str) and ruling[key] == rulings.brief(ruling[key]) for key in ("findingId", "reason", "user"))
+        for ruling in ruled), "state.json holds a malformed ruling")
+    check(decided == gate.decide(findings, reasons, head, ruled) and state.get("gate") == {"state": decided["state"], "head": head}
           and last.get("complete") is (not reasons), "the gate is not the one the state gives")
     check(block is None or not reasons, "an incomplete round holds a block")
+    replies, answered = payload.get("replies", []), []
+    check(isinstance(replies, list) and not (replies and reasons), "the replies are no list, or an incomplete round holds one")
+    for reply in replies:
+        # A reply is one line with no HTML comment in it, in the thread of a finding that an earlier round posted.
+        check(isinstance(reply, dict) and reply.get("findingId") in {finding["id"] for finding in findings if finding["commentId"]}
+              and reply["findingId"] not in answered, "a reply is not the only one of a posted finding")
+        answered.append(reply["findingId"])
+        body = reply.get("body")
+        check(isinstance(body, str) and 0 < len(body) <= MAX_REPLY_CHARS and body == states.one_line(body),
+              f"the reply to {reply['findingId']} is not one short line")
     notes = report.get("notes")
     check(isinstance(notes, list) and len(notes) <= 20 and all(isinstance(note, str) for note in notes),
           "round.json has malformed notes")
@@ -219,16 +235,20 @@ def state_comment(adapter, state, decided, notes):
 
 
 def close_comments(adapter, identity, before, state, head):
-    """Edit the first line of the comment of each finding that this round closed. No thread is resolved."""
+    """Edit the first line of the comment of each finding that this round closed, ruled on, or reopened.
+
+    No thread is resolved.
+    """
     was = {finding["id"]: finding["state"] for finding in before["findings"]}
     for finding in state["findings"]:
-        if was.get(finding["id"]) in OPEN_STATES and finding["state"] in CLOSED_STATES and finding["commentId"]:
+        old, new = was.get(finding["id"]), finding["state"]
+        if old and old != new and CLOSED_STATES.count(old) + CLOSED_STATES.count(new) and finding["commentId"]:
             comment = adapter.read_comment(finding["commentId"])
             # The id comes from the state: only the bot's own comment with this finding's marker is edited.
             if comment and comment["author"] == identity and f"<!-- daedalus-land:{finding['id']} -->" in comment["body"]:
                 rest = comment["body"].partition("\n")[2]
                 adapter.edit_comment(comment["id"], f"**{finding['id']} ({finding['severity']})** — "
-                                                    f"{finding['state']} at {head[:7]}\n{rest}")
+                                                    f"{new if new in CLOSED_STATES else 'reopened'} at {head[:7]}\n{rest}")
 
 
 def publish(adapter, directory):
@@ -272,6 +292,11 @@ def publish(adapter, directory):
         for finding in state["findings"]:
             finding.update(posted.get(finding["id"], {}))
         close_comments(adapter, current["identity"], before, state, head)
+        threads = {finding["id"]: finding["threadId"] for finding in before["findings"]}
+        for reply in payload.get("replies", []):
+            # The thread comes from the state on the forge, never from the directory.
+            if threads.get(reply["findingId"]):
+                adapter.reply(threads[reply["findingId"]], reply["body"])
         body = state_comment(adapter, state, decided, notes)
         if comment:
             adapter.edit_comment(comment, body)

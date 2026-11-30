@@ -9,7 +9,7 @@ import re
 import shlex
 from pathlib import Path
 
-from . import config, delta, gate, matching, payload, recheck
+from . import config, delta, gate, matching, payload, recheck, rulings
 from . import state as states
 from .gitio import Stop, commit, merge_base
 from .state import money
@@ -19,6 +19,7 @@ SEVERITIES = ("C", "H", "M", "L")
 PATCH_NAME = "delta.patch"
 REASON_CHARS = 300  # provisional: the longest reason or note, which may quote a model
 OVERLOAD_RETRIES = 2  # provisional: reruns of an overloaded call, on top of Claude Code's own retries
+NO_SPEC_STOP = "Review stopped: no spec found"  # how the code review stops when it is given no spec and finds none
 
 
 def brief(text):
@@ -67,9 +68,10 @@ def record(reported, number, round_number):
 def review(runner, prompt, model, budget, path, calls):
     """Run the code review within `budget` and return its report, why the round is incomplete, and notes.
 
-    A Workflow refused before any agent started is rerun once on the skill path. An overloaded call is
-    retried OVERLOAD_RETRIES times. Every call is appended to `calls`. A round that is incomplete posts
-    nothing, so its report comes back with no finding.
+    A Workflow refused before any agent started is rerun once on the skill path. A review that names no
+    spec and stops because the review config leads to none is rerun once with `--spec none`. An overloaded
+    call is retried OVERLOAD_RETRIES times. Every call is appended to `calls`. A round that is incomplete
+    posts nothing, so its report comes back with no finding.
     """
     nothing, notes, overloads, spent = {"findings": []}, [], 0, 0.0
     while True:
@@ -88,6 +90,10 @@ def review(runner, prompt, model, budget, path, calls):
             path = "skill"
         elif error == "overload" and overloads < OVERLOAD_RETRIES:
             overloads += 1
+        elif not error and " --spec " not in prompt and isinstance(reply["json"], dict) and str(
+                reply["json"].get("reason")).startswith(NO_SPEC_STOP):
+            notes.append("the review config leads to no spec: reran with --spec none, so the spec lens did not run")
+            prompt += " --spec none"
         else:
             break
     if error == "usage-limit":
@@ -115,21 +121,22 @@ def over(calls, budget):
     return f"budget exceeded ({money(spent)} of {money(budget)})" if spent > budget else None
 
 
-def judge(runner, model, budget, calls, reasons):
+def judge(runner, model, budget, calls, reasons, step="judge", schema=matching.JUDGE_SCHEMA, name="matcher judge"):
     """Return the function that asks the matcher judge, within what is left of the round's budget.
 
     It returns the judge's reply, or None after it has added to `reasons` why the round is incomplete.
+    The reply classifier is asked the same way, as step `classify` with its own schema.
     """
     def ask(prompt):
         for _ in range(OVERLOAD_RETRIES + 1):
             left = budget - sum(call["costUsd"] for call in calls)
-            reply = runner("judge", model, left, matching.JUDGE_SCHEMA, prompt)
-            calls.append({"step": "judge", "model": model, "path": None, "budgetUsd": left, "costUsd": reply["cost"],
+            reply = runner(step, model, left, schema, prompt)
+            calls.append({"step": step, "model": model, "path": None, "budgetUsd": left, "costUsd": reply["cost"],
                           "error": reply["error"], "denials": reply["denials"], "prompt": prompt})
             if reply["error"] != "overload":
                 break
         if reply["error"]:
-            reasons.append(over(calls, budget) or f"matcher judge failed: {reply['detail'] or reply['error']}")
+            reasons.append(over(calls, budget) or f"{name} failed: {reply['detail'] or reply['error']}")
             return None
         return reply["json"]
     return ask
@@ -202,13 +209,14 @@ def absorb(state, reported, matches, number):
 def plan(repo, target, state, base, head, full, disputed):
     """Decide the round's kind and say why. Returns the interdiff too, and the last reviewed head when it can be read.
 
-    With no baseline, everything the PR changes is new to the review, so the whole PR diff is the delta.
+    `full` says who or what asked for a full round, if anything did. With no baseline, everything the PR
+    changes is new to the review, so the whole PR diff is the delta.
     """
     old = state["lastReviewedSha"]
     old_base = merge_base(repo, target, old) if old and commit(repo, old) else None
     changed = delta.interdiff(repo, old_base or base, old if old_base else base, base, head)
     if full:
-        return "full", "requested with --full", changed, old_base and old
+        return "full", f"requested {full}", changed, old_base and old
     if not old:
         return "full", "no baseline: no round has completed on this PR", changed, None
     if not old_base:
@@ -221,9 +229,10 @@ def plan(repo, target, state, base, head, full, disputed):
 def run_round(repo, target, state, options, runner, workdir):
     """Run one round on the checkout's HEAD against `target`.
 
-    `options` has `full`, `budget`, `path`, `spec`, `disputes` (for each disputed finding id, the reply that
-    argues against it), `stateLimit` (the longest state comment the forge takes, in characters), and from a
-    forge `notes` and `reasons`.
+    `options` has `full`, `budget`, `path`, `spec`, `replies` (what `rulings.read` takes as its source),
+    `disputes` (for each disputed finding id, the reply that argues against it, on top of those the replies
+    hold), `stateLimit` (the longest state comment the forge takes, in characters), and from a forge
+    `notes` and `reasons`.
     """
     head = commit(repo, "HEAD")
     base = merge_base(repo, target, head) if head and commit(repo, target) else None
@@ -233,14 +242,22 @@ def run_round(repo, target, state, options, runner, workdir):
     notes = notes + list(options.get("notes") or [])  # what the forge adapter found when the round started
     before, state = state, copy.deepcopy(state)
     number = len(state["rounds"]) + 1
-    disputes = {f["id"]: (options.get("disputes") or {})[f["id"]] for f in state["findings"]
-                if f["state"] in states.OPEN_STATES and f["id"] in (options.get("disputes") or {})}
-    kind, why, changed, old = plan(repo, target, state, base, head, options.get("full"), disputes)
+    # `reasons` in the options say why the round cannot run at all, such as a state that someone else edited.
+    calls, reasons = [], list(options.get("reasons") or [])
+    # The classifier runs before the round has a kind, so it gets the smaller of the two budgets.
+    classifier = judge(runner, settings["models"]["judge"], options.get("budget") or settings["budget"]["deltaUsd"],
+                       calls, reasons, "classify", rulings.SCHEMA, "reply classifier")
+    ruled = rulings.read(state, None if reasons else options.get("replies"), classifier, number, reasons)
+    asked = {**(options.get("disputes") or {}), **ruled["disputes"]}
+    disputes = {f["id"]: asked[f["id"]] for f in state["findings"] if f["state"] in states.OPEN_STATES and f["id"] in asked}
+    full = "with --full" if options.get("full") else ruled["full"] and f"by {ruled['full']}"
+    kind, why, changed, old = plan(repo, target, state, base, head, full, disputes)
     path = options.get("path") or settings["path"]
     model = settings["models"]["review"]["full" if kind == "full" else "delta"]
     budget = options.get("budget") or settings["budget"]["fullUsd" if kind == "full" else "deltaUsd"]
 
     lines, edited = matching.follow(repo, state, old, head, changed)
+    lines = ruled["lines"] + lines
     due = recheck.due(state["findings"], changed["files"], disputes)
 
     prompt = None
@@ -248,7 +265,8 @@ def run_round(repo, target, state, options, runner, workdir):
     for stale in (patch, known):
         stale.unlink(missing_ok=True)  # the directory may hold an earlier round
     if kind == "full":
-        prompt = f"/daedalus-core:code-review {target} --json --spec {options.get('spec') or 'none'}"
+        # With no --spec, the code review looks for the spec through the review config.
+        prompt = f"/daedalus-core:code-review {target} --json" + (f" --spec {options['spec']}" if options.get("spec") else "")
     elif kind == "delta" and (changed["patch"] or due):
         # With an empty patch the code review starts no finder and only rechecks.
         patch.write_text(changed["patch"], encoding="utf-8")
@@ -259,8 +277,7 @@ def run_round(repo, target, state, options, runner, workdir):
         known.write_text(json.dumps(recheck.entries(due, disputes), indent=2) + "\n", encoding="utf-8")
         prompt += f" --recheck {shlex.quote(str(known))}"
 
-    # `reasons` in the options say why the round cannot run at all, such as a state that someone else edited.
-    calls, reasons, report = [], list(options.get("reasons") or []), {"findings": []}
+    report = {"findings": []}
     if prompt and not reasons:
         report, reasons, fallback = review(runner, prompt, model, budget, path, calls)
         notes = notes + fallback
@@ -287,6 +304,7 @@ def run_round(repo, target, state, options, runner, workdir):
                                   changed["regions"], item["id"] in again, head)
             lines += [line] if line else []
             checked.append({"id": item["id"], "result": entry["result"], "from": was, "to": item["state"]})
+            rulings.rejudged(ruled, item, entry, head)
     lenses = report.get("lenses") or {}
     skipped = [
         {**lens, "reason": "delta round"} if kind == "delta" and lens.get("id") == "spec" else lens
@@ -295,7 +313,7 @@ def run_round(repo, target, state, options, runner, workdir):
     cost = sum(call["costUsd"] for call in calls)
     limit = options.get("stateLimit") or states.STATE_LIMIT
 
-    def close(state, reasons, lines, new, outside_count):
+    def close(state, reasons, lines, new, outside_count, replies=None):
         """Add the round to `state`, decide the gate, and return what the round emits and whether its state fits."""
         # Reasons and notes can quote a model or a runner, and they go into the state comment.
         reasons, said = [brief(reason) for reason in reasons], [brief(note) for note in notes + lines]
@@ -303,12 +321,12 @@ def run_round(repo, target, state, options, runner, workdir):
         state["rounds"].append({
             "n": number, "head": head, "kind": kind, "complete": complete, "posted": [item["id"] for item, _ in new],
             "outside": outside_count, "cost": cost,
-            "models": {"review": model} if calls else {},
+            "models": {"review": model} if any(call["step"] == "review" for call in calls) else {},
         })
         if complete:
             state["lastReviewedSha"] = head
         state["revision"] += 1
-        decided = gate.decide(state["findings"], reasons, head)
+        decided = gate.decide(state["findings"], reasons, head, state["rulings"])
         state["gate"] = {"state": decided["state"], "head": head}
         # The comment is measured with the line that reports the drop, so it still fits with that line in it.
         # Posting writes the comment ids of each new finding into the state, so the comment keeps room for them.
@@ -319,7 +337,7 @@ def run_round(repo, target, state, options, runner, workdir):
         said += [drop(dropped, "" if dropped == 1 else "s")] if dropped else []
         return fits, {
             "state": state,
-            "payload": payload.build(number, head, new),
+            "payload": payload.build(number, head, new, replies),
             "gate": decided,
             "comment": states.comment_body(state, decided, said),
             "report": {
@@ -330,16 +348,17 @@ def run_round(repo, target, state, options, runner, workdir):
                 "lensesRun": lenses.get("run") or [], "lensesSkipped": skipped,
                 "budgetUsd": budget, "costUsd": cost, "calls": calls,
                 "matching": {f"tier{tier}": sum(1 for item in seen if item["tier"] == tier) for tier in (1, 2)},
-                "findings": seen, "recheck": checked,
+                "findings": seen, "recheck": checked, "rulings": labels,
             },
         }
 
-    fits, result = close(state, reasons, lines, new, outside_count) if not reasons else (False, None)
+    labels = ruled["labels"]
+    fits, result = close(state, reasons, lines, new, outside_count, ruled["replies"]) if not reasons else (False, None)
     if not fits:
-        # An incomplete round posts nothing and leaves every finding as it was.
+        # An incomplete round posts nothing and leaves every finding and every ruling as it was.
         if not reasons:
             size = len(result["comment"]) + states.ID_ROOM_CHARS * len(new)
             reasons = [f"state over budget ({size} of {limit} characters)"]
-        seen, checked = [], []
+        seen, checked, labels = [], [], []
         _, result = close(copy.deepcopy(before), reasons, [], [], {"known": 0, "held": 0, "new": 0})
     return result

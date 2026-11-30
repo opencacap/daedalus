@@ -17,6 +17,9 @@ offers the same neutral surface as FakeGitHub:
     limit(kind, retry_after)      the next write request of that kind is rate limited once
     edit_state(by), delete_state(), advance_state(), garble_state()
     post_as(user, body), reply_as(user, finding_id, body), state_from(user, state)
+    replies_in(finding_id)        the replies in a finding's thread, oldest first: [(author, body)]
+    resolve(finding_id)           a person resolves the finding's thread
+    edit(comment, body), delete(comment)   a person edits or deletes what `post_as` or `reply_as` returned
     close()
 """
 import base64
@@ -83,6 +86,7 @@ class FakeGitHub:
         self.failures, self.unexpected = [], []
         self.next_id, self.clock, self.page_size = 1000, 0, 100
         self.graphql_bot_suffix = True  # False: GraphQL names a bot actor without `[bot]`
+        self.resolved = set()  # the ids of the first comments of the resolved threads
         self.app = None  # {"slug", "public_key_path"} when the credential is a GitHub App
         fake = self
 
@@ -202,9 +206,25 @@ class FakeGitHub:
     def state_from(self, user, state, user_type="User"):
         return self.add_note(user, "## PR review\n\n" + encode_state(state) + "\n", user_type)
 
+    def top(self, finding_id):
+        return next(c for c in self.inline if FINDING.search(c["body"]) and FINDING.search(c["body"])[1] == finding_id)
+
     def reply_as(self, user, finding_id, body, user_type="User"):
-        top = next(c for c in self.inline if FINDING.search(c["body"]) and FINDING.search(c["body"])[1] == finding_id)
+        top = self.top(finding_id)
         return self.add_inline(user, {"body": body, "path": top["path"], "in_reply_to_id": top["id"]}, user_type)
+
+    def replies_in(self, finding_id):
+        top = self.top(finding_id)
+        return [(c["user"]["login"], c["body"]) for c in self.inline if c.get("in_reply_to_id") == top["id"]]
+
+    def resolve(self, finding_id):
+        self.resolved.add(self.top(finding_id)["id"])
+
+    def edit(self, comment, body):
+        comment["body"] = body
+
+    def delete(self, comment):
+        (self.inline if comment in self.inline else self.notes).remove(comment)
 
     # The API.
 
@@ -383,6 +403,18 @@ class FakeGitHub:
             if user not in self.permissions:
                 return 404, {"message": "Not Found"}, {}
             return 200, {"permission": self.permissions[user], "user": self.user(user)}, {}
+        if (method, path) == ("POST", "/graphql") and "reviewThreads" in body["query"]:
+            given = body["variables"]
+            if (given["owner"], given["repo"], given["number"]) != (self.owner, self.repo, self.number):
+                return 200, {"data": {"repository": None}}, {}
+            # Two threads a page, so a test with three threads reads two pages.
+            tops = [c for c in self.inline if "in_reply_to_id" not in c]
+            start = int(given.get("after") or 0)
+            nodes = [{"isResolved": c["id"] in self.resolved, "comments": {"nodes": [{"databaseId": c["id"]}]}}
+                     for c in tops[start:start + 2]]
+            more = start + 2 < len(tops)
+            threads = {"pageInfo": {"hasNextPage": more, "endCursor": str(start + 2) if more else None}, "nodes": nodes}
+            return 200, {"data": {"repository": {"pullRequest": {"reviewThreads": threads}}}}, {}
         if (method, path) == ("POST", "/graphql"):
             note = next((n for n in self.notes if n["node_id"] == body["variables"]["id"]), None)
             editor = note and note["_editor"]
