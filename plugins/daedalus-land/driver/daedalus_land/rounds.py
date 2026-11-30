@@ -4,11 +4,12 @@ A round reads the state and returns the next state, the block payload, the gate,
 and a round report. It writes nothing but the delta patch, and it reaches a model only through the runner.
 """
 import copy
+import json
 import re
 import shlex
 from pathlib import Path
 
-from . import config, delta, gate, payload
+from . import config, delta, gate, matching, payload, recheck
 from . import state as states
 from .gitio import Stop, commit, merge_base
 from .state import money
@@ -108,92 +109,232 @@ def review(runner, prompt, model, budget, path, calls):
     return report, [], notes
 
 
-def plan(repo, target, state, base, head, full):
-    """Decide the round's kind and say why. A delta round also gets its interdiff."""
+def over(calls, budget):
+    """Return why the round is over its budget, or None."""
+    spent = sum(call["costUsd"] for call in calls)
+    return f"budget exceeded ({money(spent)} of {money(budget)})" if spent > budget else None
+
+
+def judge(runner, model, budget, calls, reasons):
+    """Return the function that asks the matcher judge, within what is left of the round's budget.
+
+    It returns the judge's reply, or None after it has added to `reasons` why the round is incomplete.
+    """
+    def ask(prompt):
+        for _ in range(OVERLOAD_RETRIES + 1):
+            left = budget - sum(call["costUsd"] for call in calls)
+            reply = runner("judge", model, left, matching.JUDGE_SCHEMA, prompt)
+            calls.append({"step": "judge", "model": model, "path": None, "budgetUsd": left, "costUsd": reply["cost"],
+                          "error": reply["error"], "denials": reply["denials"], "prompt": prompt})
+            if reply["error"] != "overload":
+                break
+        if reply["error"]:
+            reasons.append(over(calls, budget) or f"matcher judge failed: {reply['detail'] or reply['error']}")
+            return None
+        return reply["json"]
+    return ask
+
+
+def absorb(state, reported, matches, number):
+    """Give each reported finding its place in `state`: an old id, a new id, or a held record.
+
+    Returns the findings to post, each with the finding as reported; the count of findings outside the
+    round; the ids of open findings that the review reported again inside the round; the lines for the
+    round report; and one entry per reported finding, which says what became of it.
+    """
+    known = dict(matching.known(state))
+    new, lines, again, seen = [], [], set(), []
+    count = {"known": 0, "held": 0, "new": 0}
+
+    def post(found):
+        item = record(found, state["nextFindingNumber"], number)
+        state["nextFindingNumber"] += 1
+        state["findings"].append(item)
+        new.append((item, found))
+        return item["id"]
+
+    for index, found in enumerate(reported):
+        key, tier = matches.get(index, (None, None))
+        inside, old, severity, matched = not outside(found), known.get(key), found["severity"], key
+        if old is None and inside:
+            key, outcome = post(found), "posted"
+        elif old is None:
+            key, outcome = f"h{number}.{len(state['held']) + 1}", "held"
+            state["held"].append(matching.held(found, key, number))
+            count["new"] += 1
+            if severity in gate.BLOCKING_SEVERITIES:
+                lines.append(f"new {severity} finding outside this round at {found['file']}:{found['line']}: "
+                             "consider a full round")
+        elif "id" not in old and inside:
+            # A delta reached a held finding: it is posted now, under a new id.
+            state["held"].remove(old)
+            key, outcome = post(found), "promoted"
+            lines.append(f"{key}: first seen outside the delta in round {old['firstRound']}")
+        elif "id" not in old:
+            # A held finding takes the severity of its latest report.
+            old.update(line=str(found["line"]), severity=severity)
+            count["known"], count["held"], outcome = count["known"] + 1, count["held"] + 1, "known"
+        else:
+            outcome = "known"
+            old.update(line=str(found["line"]), code=found.get("code") or old["code"], lastSeen=number)
+            if old["state"] not in states.OPEN_STATES:
+                ruled = "withdrawn" if old["state"] == "withdrawn" else f"ruled ({old['state']})"
+                lines.append(f"{key} reported again: known, {ruled}")
+            elif inside:
+                again.add(key)
+            if not inside:
+                count["known"] += 1
+            if severity != old["severity"] and inside:
+                # Only a report inside the round, or a recheck, changes a finding's severity.
+                lines.append(f"{key} {old['severity']}→{severity}")
+                old["severity"] = severity
+            elif severity != old["severity"]:
+                lines.append(f"{key} reported as {severity} outside the delta")
+        seen.append({
+            "index": index, "file": found["file"], "line": str(found["line"]), "severity": severity,
+            "lenses": found.get("lenses") or [], "title": found.get("title"), "code": found.get("code"),
+            "claim": found.get("claim"), "inside": inside, "match": matched, "tier": tier, "outcome": outcome,
+            "id": key,
+        })
+    return new, count, again, lines, seen
+
+
+def plan(repo, target, state, base, head, full, disputed):
+    """Decide the round's kind and say why. Returns the interdiff too, and the last reviewed head when it can be read.
+
+    With no baseline, everything the PR changes is new to the review, so the whole PR diff is the delta.
+    """
     old = state["lastReviewedSha"]
+    old_base = merge_base(repo, target, old) if old and commit(repo, old) else None
+    changed = delta.interdiff(repo, old_base or base, old if old_base else base, base, head)
     if full:
-        return "full", "requested with --full", None
+        return "full", "requested with --full", changed, old_base and old
     if not old:
-        return "full", "no baseline: no round has completed on this PR", None
-    old_base = merge_base(repo, target, old) if commit(repo, old) else None
+        return "full", "no baseline: no round has completed on this PR", changed, None
     if not old_base:
-        return "full", f"no baseline: last reviewed head {old[:7]} cannot be fetched", None
-    changed = delta.interdiff(repo, old_base, old, base, head)
-    if not changed["files"]:
-        return "skipped", f"no new changes since {old[:7]}", changed
-    return "delta", f"changes since {old[:7]}", changed
+        return "full", f"no baseline: last reviewed head {old[:7]} cannot be fetched", changed, None
+    if not changed["files"] and not disputed:
+        return "skipped", f"no new changes since {old[:7]}", changed, old
+    return "delta", f"changes since {old[:7]}" if changed["files"] else "a new dispute", changed, old
 
 
 def run_round(repo, target, state, options, runner, workdir):
-    """Run one round on the checkout's HEAD against `target`. `options` has `full`, `budget`, `path`, `spec`."""
+    """Run one round on the checkout's HEAD against `target`.
+
+    `options` has `full`, `budget`, `path`, `spec`, `disputes` (for each disputed finding id, the reply that
+    argues against it), and `stateLimit` (the longest state comment the forge takes, in characters).
+    """
     head = commit(repo, "HEAD")
     base = merge_base(repo, target, head) if head and commit(repo, target) else None
     if not base:
         raise Stop(f"target '{target}' and HEAD share no history, or one of them does not resolve to a commit")
     settings, config_path, notes = config.load(repo, base, head)
-    state = copy.deepcopy(state)
+    before, state = state, copy.deepcopy(state)
     number = len(state["rounds"]) + 1
-    kind, why, changed = plan(repo, target, state, base, head, options.get("full"))
+    disputes = {f["id"]: (options.get("disputes") or {})[f["id"]] for f in state["findings"]
+                if f["state"] in states.OPEN_STATES and f["id"] in (options.get("disputes") or {})}
+    kind, why, changed, old = plan(repo, target, state, base, head, options.get("full"), disputes)
     path = options.get("path") or settings["path"]
     model = settings["models"]["review"]["full" if kind == "full" else "delta"]
     budget = options.get("budget") or settings["budget"]["fullUsd" if kind == "full" else "deltaUsd"]
 
+    lines, edited = matching.follow(repo, state, old, head, changed)
+    due = recheck.due(state["findings"], changed["files"], disputes)
+
     prompt = None
-    patch = Path(workdir) / PATCH_NAME
-    patch.unlink(missing_ok=True)  # the directory may hold an earlier round
+    patch, known = Path(workdir) / PATCH_NAME, Path(workdir) / recheck.FILE_NAME
+    for stale in (patch, known):
+        stale.unlink(missing_ok=True)  # the directory may hold an earlier round
     if kind == "full":
         prompt = f"/daedalus-core:code-review {target} --json --spec {options.get('spec') or 'none'}"
-    elif kind == "delta" and changed["patch"]:
+    elif kind == "delta" and (changed["patch"] or due):
+        # With an empty patch the code review starts no finder and only rechecks.
         patch.write_text(changed["patch"], encoding="utf-8")
         prompt = f"/daedalus-core:code-review {target} --json --spec none --diff {shlex.quote(str(patch))}"
-    elif kind == "delta":
-        # shortcut: no finder runs and nothing is rechecked, upgrade when the recheck of open findings lands
-        notes = notes + ["this push only removed lines the PR had added: no finder ran, and no open finding was rechecked"]
+    if kind == "delta" and changed["files"] and not changed["patch"]:
+        notes = notes + ["this push only removed lines the PR had added: no finder ran"]
+    if prompt and due:
+        known.write_text(json.dumps(recheck.entries(due, disputes), indent=2) + "\n", encoding="utf-8")
+        prompt += f" --recheck {shlex.quote(str(known))}"
 
     calls, reasons, report = [], [], {"findings": []}
     if prompt:
         report, reasons, fallback = review(runner, prompt, model, budget, path, calls)
         notes = notes + fallback
-    cost = sum(call["costUsd"] for call in calls)
-    # Reasons and notes can quote a model or a runner, and they go into the state comment.
-    reasons, notes = [brief(reason) for reason in reasons], [brief(note) for note in notes]
+    rechecked, missing = recheck.results(report, due) if not reasons else ({}, None)
+    if missing:
+        reasons.append(f"review failed: the report has no recheck result for {missing}")
 
-    new, outside_count = [], 0
-    for reported in report["findings"]:
-        if outside(reported):
-            outside_count += 1
-            continue
-        new.append((record(reported, state["nextFindingNumber"], number), reported))
-        state["nextFindingNumber"] += 1
-    state["findings"] += [item for item, _ in new]
+    matches = None
+    if not reasons:
+        matches = matching.match(report["findings"], matching.known(state),
+                                 judge(runner, settings["models"]["judge"], budget, calls, reasons))
+        if matches is None and not reasons:
+            reasons.append("matcher judge failed: the reply names no match")
+        if not reasons and over(calls, budget):
+            reasons.append(over(calls, budget))
+
+    new, outside_count, seen, checked = [], {"known": 0, "held": 0, "new": 0}, [], []
+    if not reasons:
+        new, outside_count, again, more, seen = absorb(state, report["findings"], matches, number)
+        lines += more
+        for item in due:
+            entry, was = rechecked[item["id"]], item["state"]
+            line = recheck.settle(item, entry, disputes.get(item["id"]), item["id"] not in edited,
+                                  changed["regions"], item["id"] in again, head)
+            lines += [line] if line else []
+            checked.append({"id": item["id"], "result": entry["result"], "from": was, "to": item["state"]})
     lenses = report.get("lenses") or {}
     skipped = [
         {**lens, "reason": "delta round"} if kind == "delta" and lens.get("id") == "spec" else lens
         for lens in lenses.get("skipped") or []
     ]
+    cost = sum(call["costUsd"] for call in calls)
+    limit = options.get("stateLimit") or states.STATE_LIMIT
 
-    complete = not reasons
-    state["rounds"].append({
-        "n": number, "head": head, "kind": kind, "complete": complete, "posted": [item["id"] for item, _ in new],
-        "outside": {"known": 0, "held": 0, "new": outside_count}, "cost": cost,
-        "models": {"review": model} if calls else {},
-    })
-    if complete:
-        state["lastReviewedSha"] = head
-    state["revision"] += 1
-    decided = gate.decide(state["findings"], reasons, head)
-    state["gate"] = {"state": decided["state"], "head": head}
-    return {
-        "state": state,
-        "payload": payload.build(number, head, new),
-        "gate": decided,
-        "comment": states.comment_body(state, decided, notes),
-        "report": {
-            "round": number, "kind": kind, "reason": why, "target": target, "mergeBase": base, "head": head,
-            "complete": complete, "reasons": reasons, "notes": notes, "config": config_path, "path": path,
-            "delta": changed and {"files": changed["files"], "lines": changed["lines"],
-                                  "patch": PATCH_NAME if changed["patch"] else None},
-            "lensesRun": lenses.get("run") or [], "lensesSkipped": skipped,
-            "budgetUsd": budget, "costUsd": cost, "calls": calls,
-        },
-    }
+    def close(state, reasons, lines, new, outside_count):
+        """Add the round to `state`, decide the gate, and return what the round emits and whether its state fits."""
+        # Reasons and notes can quote a model or a runner, and they go into the state comment.
+        reasons, said = [brief(reason) for reason in reasons], [brief(note) for note in notes + lines]
+        complete = not reasons
+        state["rounds"].append({
+            "n": number, "head": head, "kind": kind, "complete": complete, "posted": [item["id"] for item, _ in new],
+            "outside": outside_count, "cost": cost,
+            "models": {"review": model} if calls else {},
+        })
+        if complete:
+            state["lastReviewedSha"] = head
+        state["revision"] += 1
+        decided = gate.decide(state["findings"], reasons, head)
+        state["gate"] = {"state": decided["state"], "head": head}
+        # The comment is measured with the line that reports the drop, so it still fits with that line in it.
+        drop = "{} held finding{} dropped for state size".format
+        dropped, fits = states.fit(
+            state, lambda state: states.comment_body(state, decided, said + [drop(len(state["held"]), "s")]), limit)
+        said += [drop(dropped, "" if dropped == 1 else "s")] if dropped else []
+        return fits, {
+            "state": state,
+            "payload": payload.build(number, head, new),
+            "gate": decided,
+            "comment": states.comment_body(state, decided, said),
+            "report": {
+                "round": number, "kind": kind, "reason": why, "target": target, "mergeBase": base, "head": head,
+                "complete": complete, "reasons": reasons, "notes": said, "config": config_path, "path": path,
+                "delta": kind != "full" and {"files": changed["files"], "lines": changed["lines"],
+                                             "patch": PATCH_NAME if patch.exists() else None} or None,
+                "lensesRun": lenses.get("run") or [], "lensesSkipped": skipped,
+                "budgetUsd": budget, "costUsd": cost, "calls": calls,
+                "matching": {f"tier{tier}": sum(1 for item in seen if item["tier"] == tier) for tier in (1, 2)},
+                "findings": seen, "recheck": checked,
+            },
+        }
+
+    fits, result = close(state, reasons, lines, new, outside_count) if not reasons else (False, None)
+    if not fits:
+        # An incomplete round posts nothing and leaves every finding as it was.
+        if not reasons:
+            size = len(result["comment"])
+            reasons = [f"state over budget ({size} of {limit} characters)"]
+        seen, checked = [], []
+        _, result = close(copy.deepcopy(before), reasons, [], [], {"known": 0, "held": 0, "new": 0})
+    return result

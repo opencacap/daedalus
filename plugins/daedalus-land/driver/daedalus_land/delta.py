@@ -53,7 +53,8 @@ def changed_lines(entry):
 
 
 def file_patch(repo, head, path, entry, known):
-    """Return the delta patch of one file and its number of delta lines. `known` counts the old PR diff's lines.
+    """Return the delta patch of one file, its number of delta lines, the HEAD line ranges of its hunks, and
+    its number of added delta lines. `known` counts the old PR diff's lines.
 
     Delta lines stay `+` or `-`. Other `+` lines are plain HEAD lines, so they become context. Other `-`
     lines are dropped. The `-` side therefore no longer matches the merge base: the patch is for reading,
@@ -74,7 +75,7 @@ def file_patch(repo, head, path, entry, known):
     minus = {before: lines for before, lines in minus.items() if lines}
     if not plus and not minus:
         # A file with no line to show is still named when it changed as a whole: a rename, a mode, a binary.
-        return ("\n".join(entry["header"]) + "\n", 0) if not entry["hunks"] else ("", 0)
+        return ("\n".join(entry["header"]) + "\n" if not entry["hunks"] else "", 0, [], 0)
 
     content = (show(repo, head, path) or "").split("\n")
     content = content[:-1] if content[-1] == "" else content
@@ -83,7 +84,7 @@ def file_patch(repo, head, path, entry, known):
         shown.update(range(line - CONTEXT, line + CONTEXT + 1))
     for before in minus:
         shown.update(range(before - CONTEXT, before + CONTEXT))
-    out, shift, run = list(entry["header"]), 0, []
+    out, shift, run, ranges = list(entry["header"]), 0, [], []
     for position in range(1, len(content) + 3):
         if position in shown and (position <= len(content) or position in minus):
             run.append(position)
@@ -99,16 +100,28 @@ def file_patch(repo, head, path, entry, known):
                     old += at not in plus
             out.append(f"@@ -{run[0] + shift - (old == 0)},{old} +{run[0] - (new == 0)},{new} @@")
             out += body
+            ranges.append([run[0] - (new == 0), run[0] + max(new, 1) - 1])
             shift += old - new
             run = []
-    return "\n".join(out) + "\n", len(plus) + sum(map(len, minus.values()))
+    return "\n".join(out) + "\n", len(plus) + sum(map(len, minus.values())), ranges, len(plus)
+
+
+def renames(repo, old, head):
+    """Return {old path: new path} for the files git sees as renamed between two commits."""
+    names, moved = git(repo, *DIFF, "--name-status", "--diff-filter=R", "-z", old, head).split("\0"), {}
+    while len(names) > 2:
+        moved[names[1]], names = names[2], names[3:]
+    return moved
 
 
 def interdiff(repo, old_base, old, base, head):
     """Compare the PR diff at the last reviewed head with the PR diff now.
 
     Returns `files`, the paths whose part of the PR diff changed in either direction; `patch`, the delta
-    patch (empty when a push only removed lines the PR had added); and `lines`, its number of delta lines.
+    patch (empty when a push only removed lines the PR had added); `lines`, its number of delta lines;
+    `regions`, per file the HEAD line ranges of the patch's hunks, or None where the change cannot be
+    placed (lines that left the PR diff, or a file changed as a whole); and `added`, per file its number
+    of added delta lines.
     """
     before, now = pr_diff(repo, old_base, old), pr_diff(repo, base, head)
     files = sorted(
@@ -116,11 +129,14 @@ def interdiff(repo, old_base, old, base, head):
         if path not in before or path not in now
         or (before[path]["change"], changed_lines(before[path])) != (now[path]["change"], changed_lines(now[path]))
     )
-    patch, lines = "", 0
+    patch, lines, regions, added = "", 0, dict.fromkeys(files), dict.fromkeys(files, 0)
     for path in files:
         if path in now:
             # A new, deleted, or renamed file is in the delta whole: none of its lines counts as known.
             same_kind = path in before and before[path]["change"] == now[path]["change"]
-            text, count = file_patch(repo, head, path, now[path], changed_lines(before[path]) if same_kind else ())
+            known = changed_lines(before[path]) if same_kind else Counter()
+            text, count, ranges, added[path] = file_patch(repo, head, path, now[path], known)
             patch, lines = patch + text, lines + count
-    return {"files": files, "patch": patch, "lines": lines}
+            # A line that left the PR diff is in no hunk, so a change to this file can be anywhere in it.
+            regions[path] = ranges if ranges and not known - changed_lines(now[path]) else None
+    return {"files": files, "patch": patch, "lines": lines, "regions": regions, "added": added}

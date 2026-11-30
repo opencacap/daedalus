@@ -3,7 +3,7 @@ import json
 import re
 import unittest
 
-from land_fixtures import RoundCase, core_report, finding, recorded
+from land_fixtures import RoundCase, core_report, finding, recorded, rechecked
 
 BASE = [f"line {i}" for i in range(1, 21)]
 
@@ -211,7 +211,7 @@ class DeltaPatchTest(DeltaCase):
         self.assertEqual(result.report["delta"], {"files": ["docs/notes.md"], "lines": 0, "patch": None})
         self.assertEqual(result.report["calls"], [])
         self.assertEqual(result.state["lastReviewedSha"], head)
-        note = "this push only removed lines the PR had added: no finder ran, and no open finding was rechecked"
+        note = "this push only removed lines the PR had added: no finder ran"
         self.assertEqual(result.report["notes"], [note])
         self.assertIn(note, result.text("state-comment.md"))
 
@@ -238,11 +238,17 @@ class DeltaRoundTest(DeltaCase):
         ])
 
     def test_findings_outside_the_delta_are_counted_and_not_posted(self):
-        self.round("r1", replay=[recorded(core_report(finding(line="11", severity="M")))])
+        self.round("r1", replay=[recorded(core_report(finding(line="11", severity="M", code="first A")))])
         head = self.push(**{"src/app.py": text(inserted(self.first, "line 1", "top"))})
-        report = core_report(finding(line="2", severity="L"), finding(line="15", severity="C", section="pre-existing"))
+        report = core_report(
+            finding(line="2", severity="L", code="top"),
+            finding(line="15", severity="C", section="pre-existing", code="line 13"),
+            recheck=[rechecked("F1", "open", line="12", code="first A")],
+        )
 
-        result = self.later(replay=[recorded(report)])
+        nothing_known = recorded({"matches": []}, cost=0)  # the matcher judge: neither finding is F1
+
+        result = self.later(replay=[recorded(report), nothing_known])
 
         self.assertEqual([f["id"] for f in result.state["findings"]], ["F1", "F2"])
         self.assertEqual(result.payload["block"]["body"], "Round 2: 1 new finding (F2 L)")
