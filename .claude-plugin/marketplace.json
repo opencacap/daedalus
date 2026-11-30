@@ -15,7 +15,7 @@
     {
       "name": "daedalus-writing",
       "source": "./plugins/daedalus-writing",
-      "description": "On-demand writing and editorial review in Vietnamese, English, and Japanese."
+      "description": "On-demand writing and editorial review in Vietnamese, English, and Japanese, plus internal communications."
     },
     {
       "name": "daedalus-java",
@@ -55,7 +55,7 @@
     {
       "name": "daedalus-frontend",
       "source": "./plugins/daedalus-frontend",
-      "description": "Framework-agnostic frontend skills: accessibility, interface polish, Vite, and Playwright E2E testing."
+      "description": "Framework-agnostic frontend skills: visual design, accessibility, interface polish, Vite, local browser verification, and Playwright E2E testing."
     },
     {
       "name": "daedalus-react",
@@ -66,6 +66,11 @@
       "name": "daedalus-nextjs",
       "source": "./plugins/daedalus-nextjs",
       "description": "Next.js 16+ and Turbopack guidance."
+    },
+    {
+      "name": "daedalus-impeccable",
+      "source": "./plugins/daedalus-impeccable",
+      "description": "Opt-in Impeccable 4.12.0 design workflows, critique, audit, live iteration, and anti-pattern detection."
     },
     {
       "name": "caveman",

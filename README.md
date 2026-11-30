@@ -7,7 +7,7 @@ A Claude Code and Codex plugin marketplace for shared engineering rules and work
 | Plugin                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `daedalus-core`       | Loads the shared engineering rules in [`plugins/daedalus-core/rules/`](plugins/daedalus-core/rules/) at every session start, and provides the `security-review` skill and the `code-review` skill with its optional per-repo review config and its Workflow orchestration for Claude Code (see [Code review](#code-review)). Depends on [`mattpocock-skills`](https://github.com/mattpocock/skills) (engineering workflow) and the pinned `ponytail` and `caveman` entries below. |
-| `daedalus-writing`    | Opt-in editorial skills for Vietnamese (`vietnamizer`), English (`clarity`), Japanese documents (`natural-japanese`), and Japanese correspondence (`slop-nuki`). Depends on `daedalus-core`.                                                                                                                                                                                                                                                                                      |
+| `daedalus-writing`    | Opt-in editorial skills for Vietnamese (`vietnamizer`), English (`clarity`), Japanese documents (`natural-japanese`), and Japanese correspondence (`slop-nuki`), plus Anthropic's `internal-comms` for drafting team updates and reports. Depends on `daedalus-core`.                                                                                                                                                                                                             |
 | `daedalus-java`       | Skill `java-coding-standards`: framework-agnostic Java standards. Depends on `daedalus-core`.                                                                                                                                                                                                                                                                                                                                                                                     |
 | `daedalus-springboot` | Skills `spring-coding-standards`, `springboot-patterns`, `springboot-security`, `springboot-verification`, `hexagonal-architecture`, `jpa-patterns`, and the `java-build-resolver` agent. Depends on `daedalus-java`.                                                                                                                                                                                                                                                             |
 | `daedalus-infra`      | Skill `docker-patterns`. Depends on `daedalus-core` and the official [`aws-core`](https://github.com/aws/agent-toolkit-for-aws) and `terraform` (HashiCorp) plugins from `claude-plugins-official`. Their MCP servers need `uvx` plus AWS credentials (`aws-mcp`) and a running Docker daemon (`terraform`); without them the server fails to connect but the skills still work.                                                                                                  |
@@ -15,9 +15,10 @@ A Claude Code and Codex plugin marketplace for shared engineering rules and work
 | `daedalus-python`     | Skills `python-patterns` and `python-testing`. Depends on `daedalus-core`.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `daedalus-fastapi`    | Skill `fastapi-patterns`. Depends on `daedalus-python`.                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `daedalus-typescript` | Skill `typescript-patterns`. Depends on `daedalus-core`.                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `daedalus-frontend`   | Skills `accessibility`, `make-interfaces-feel-better`, `vite-patterns`, and `e2e-testing` (Playwright). Depends on `daedalus-typescript`.                                                                                                                                                                                                                                                                                                                                         |
+| `daedalus-frontend`   | Anthropic's `frontend-design` and `webapp-testing`, plus `accessibility`, `make-interfaces-feel-better`, `vite-patterns`, and `e2e-testing` (Playwright). Depends on `daedalus-typescript`.                                                                                                                                                                                                                                                                                       |
 | `daedalus-react`      | Skills `react-patterns`, `react-performance`, `react-testing`, `frontend-patterns`, `frontend-a11y`, and the `react-build-resolver` agent. Depends on `daedalus-frontend`.                                                                                                                                                                                                                                                                                                        |
 | `daedalus-nextjs`     | Skill `nextjs-turbopack`. Depends on `daedalus-react`.                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `daedalus-impeccable` | Opt-in Impeccable 4.12.0: one `impeccable` skill with 24 design commands, agents, and detector hooks. Depends on `daedalus-core`; no stack plugin installs it automatically. See [its integration guide](plugins/daedalus-impeccable/README.md).                                                                                                                                                                                                                                  |
 | `ponytail`            | Third-party [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), pinned to a reviewed commit (5.3.3): simplest working solution.                                                                                                                                                                                                                                                                                                                                |
 | `caveman`             | Third-party [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman), pinned to a reviewed commit (4.1.0): terse replies.                                                                                                                                                                                                                                                                                                                                                |
 
@@ -77,7 +78,7 @@ A stack plugin needs its whole chain: `daedalus-springboot` also needs `daedalus
 
 Then run `/hooks` in Codex and trust the `daedalus-core`, `caveman`, and `ponytail` hooks. Codex skips untrusted plugin hooks, so the rules do not load until you do, and it asks again after every plugin update.
 
-Codex plugins cannot ship agents, so `java-build-resolver` and `react-build-resolver` are Claude Code only.
+Codex plugins cannot ship agents, so `java-build-resolver` and `react-build-resolver` are Claude Code only. `daedalus-impeccable` provides instructions to pass its agent files to general subagents, or use its documented sequential fallbacks when subagents are unavailable.
 
 If you installed caveman with its own installer (an entry in `~/.codex/hooks.json`) or `ponytail@ponytail`, remove them; otherwise their hooks run twice.
 
@@ -117,11 +118,39 @@ The skill is plain Markdown plus sub-agents, so Codex can run it the same way wi
 
 The eval suite and how to run it are in [`plugins/daedalus-core/evals/`](plugins/daedalus-core/evals/README.md).
 
+## Frontend design and browser verification
+
+`/daedalus-frontend:frontend-design` supplies the default visual-design workflow:
+derive typography, palette, composition, and content from the brief before coding.
+`make-interfaces-feel-better` handles the detail pass after the direction is settled.
+
+Use `webapp-testing` to inspect a running app, capture screenshots, and verify a
+user flow. Its helpers use Python 3 and Python Playwright with a browser installed.
+Resolve helper paths from the installed skill directory, and keep cwd in the app.
+Use the existing `e2e-testing` skill for a maintained Playwright suite, fixtures,
+CI configuration, and flaky-test diagnosis. A project browser runner takes
+precedence when it already meets the task.
+
+For Impeccable's fuller design workflow, install `daedalus-impeccable@daedalus`
+separately and invoke `/daedalus-impeccable:impeccable <command> <target>` in Claude
+Code, or select its `impeccable` skill in Codex. Run that workflow instead of
+also running `frontend-design` on the same task. The plugin's
+[integration guide](plugins/daedalus-impeccable/README.md) covers engine setup,
+hooks, Codex adaptations, and live mode.
+
+Imported source revisions and local changes are recorded in
+[upstream skills](docs/upstream-skills.md). Skill resources and licenses travel
+with each plugin; updating a skill requires reviewing its upstream diff.
+
 ## Writing
 
-Updating core gives every project the shared editing rule. Install the writing plugin once for the four on-demand skills. In Claude Code, run `/plugin install daedalus-writing@daedalus` or add `"daedalus-writing@daedalus": true` to the project's `enabledPlugins`. In Codex, install core as described above and run `codex plugin add daedalus-writing@daedalus`. The writing plugin has no hooks. Use existing project instructions for a client glossary, required language, or preferred register.
+Updating core gives every project the shared editing rule. Install the writing plugin once for the on-demand skills. In Claude Code, run `/plugin install daedalus-writing@daedalus` or add `"daedalus-writing@daedalus": true` to the project's `enabledPlugins`. In Codex, install core as described above and run `codex plugin add daedalus-writing@daedalus`. The writing plugin has no hooks. Use existing project instructions for a client glossary, required language, or preferred register.
 
 Choose the skill by the language of the deliverable. For example, use `/daedalus-writing:clarity review proposal.md` in Claude Code for feedback on an English proposal. For Japanese, use `natural-japanese` for the proposal and `slop-nuki` for the email that accompanies it. Both `vietnamizer` and `slop-nuki` use Markdown alone. Clarity's lint mode uses Python 3. Japanese document lint uses `uv` with SudachiPy and its dictionary, with a bundled manual checklist when `uv` is unavailable.
+
+`/daedalus-writing:internal-comms` drafts status reports, newsletters, FAQs, and
+other internal updates. Follow the project's audience, glossary, and templates;
+source references do not authorize sending a message or publishing the draft.
 
 ## Third-party plugins
 

@@ -1,7 +1,7 @@
 {
   "name": "daedalus-writing",
-  "version": "0.1.0",
-  "description": "On-demand writing and editorial review in Vietnamese, English, and Japanese.",
+  "version": "0.2.0",
+  "description": "On-demand writing and editorial review in Vietnamese, English, and Japanese, plus internal communications.",
   "author": {
     "name": "opencacap"
   },
