@@ -96,7 +96,7 @@ Read the list of skills available in this session, which your host gives you; do
 
 ### Checks
 
-Run each command in `CHECK COMMANDS` from the repository root, exactly as written, one per call, with your shell tool's longest timeout up to 10 minutes. Apart from these, you run only `git`. Record `CHECK RESULTS`, one entry per command: `PASS`; `FAIL`, followed by the output lines that show the failure (at most 20, quoted); or `NOT RUN (<reason>)` when the host refuses it or it times out, which is also the scope gap `check <command> not run: <reason>`. When `READ` is `HEAD`, add that the checks ran on a working tree with uncommitted changes. With no check commands, `CHECK RESULTS` is `none`.
+Run each command in `CHECK COMMANDS` from the repository root, exactly as written, one per call, with your shell tool's longest timeout up to 10 minutes. Apart from these, you run only `git`. Record `CHECK RESULTS`, one entry per command: `PASS`; `FAIL`, followed by the output lines that show the failure (at most 20, quoted); or `NOT RUN (<reason>)` when the host refuses it or it times out, which is also the scope gap `check <command> not run: <reason>`. A check that did not pass is also a verification gap: record ``check `<command>` failed`` for a `FAIL`, and ``check `<command>` not run: <reason>`` for a `NOT RUN`. When `READ` is `HEAD`, add that the checks ran on a working tree with uncommitted changes. With no check commands, `CHECK RESULTS` is `none`.
 
 ## 4. Find
 
@@ -140,7 +140,7 @@ Do not report anything on the repo's list: <DO NOT REPORT, or none>.
 <lens input, omitted when none>
 ```
 
-A finder that fails, replies `NO RESULT: <reason>`, or returns neither findings nor `NO ISSUES` is a scope gap: record `<lens id> returned no result`, with the reason when it gave one.
+A finder that fails, replies `NO RESULT: <reason>`, or returns neither findings nor `NO ISSUES` is a scope gap: record `<lens id> returned no result`, with the reason when it gave one. Record the same text as a verification gap.
 
 Sub-agents may run in the background. Wait for every result to arrive; never run `sleep` or any other command to wait, and start no background command.
 
@@ -180,7 +180,7 @@ Apply each verdict:
 - `REFUTED`: drop it and count it.
 - `UNCERTAIN` at C or H: report it under "Needs a human".
 - `UNCERTAIN` at M or L: drop it and count it.
-- No verdict line, or the verifier failed: treat it as `UNCERTAIN`.
+- No verdict line, or the verifier failed: treat it as `UNCERTAIN`, and record the verification gap ``verifier for `<file>:<line>` returned no result``.
 
 Then update each `partial` or `missing` coverage row from its finding, the one that quotes the same requirement: a reported finding puts its tag in the row's evidence; a refuted one turns the row to `done`, with the verifier's citation as evidence; an uncertain one that was dropped keeps the status, adds `(unverified)`, and keeps the evidence `none`.
 

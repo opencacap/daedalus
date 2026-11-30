@@ -90,7 +90,7 @@ If you installed `caveman@caveman` or `ponytail@ponytail` from their own marketp
 
 ## Code review
 
-`/daedalus-core:code-review` reviews a branch and reports; it never edits files, posts comments, or merges. Read-only sub-agents look for defects through separate lenses: correctness (two passes), security, error handling, standards, spec, tests, types, comments, and stack (the `*-patterns` and `*-coding-standards` skills of the installed `daedalus-*` stack plugins). A fresh sub-agent re-derives each finding from the code. The report ranks confirmed findings C/H/M/L, gives a blocking verdict, and lists the lenses that ran, the lenses that were skipped and why, and any gap in scope.
+`/daedalus-core:code-review` reviews a branch and reports; it never edits files, posts comments, or merges. Read-only sub-agents look for defects through separate lenses: correctness (two passes), security, error handling, standards, spec, tests, types, comments, and stack (the `*-patterns` and `*-coding-standards` skills of the installed `daedalus-*` stack plugins). A fresh sub-agent re-derives each finding from the code. The report ranks confirmed findings C/H/M/L, gives a blocking verdict and a separate verification status (incomplete when a check failed or did not run, or a finder or verifier returned no result), and lists the lenses that ran, the lenses that were skipped and why, and any gap in scope.
 
 ```text
 /daedalus-core:code-review                  # the merge-base with the default branch to HEAD

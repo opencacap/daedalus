@@ -133,6 +133,10 @@ const gaps = [...(args.scopeGaps || [])]
 const addGap = (gap) => {
   if (!gaps.includes(gap)) gaps.push(gap)
 }
+// The verification gaps of references/report-template.md. The verdict does not depend on them.
+const unverified = checks
+  .filter((c) => c.status !== 'PASS')
+  .map((c) => `check \`${c.command}\` ${c.status === 'FAIL' ? 'failed' : `not run${c.reason ? `: ${oneLine(c.reason)}` : ''}`}`)
 
 // 4. Find: one finder per lens, all at once. Normalizing needs every finder's result.
 function finderPrompt(id) {
@@ -174,7 +178,9 @@ const raw = []
 results.forEach((result, i) => {
   const id = lenses[i]
   if (!result || result.status === 'no result') {
-    addGap(`${id} returned no result${result && result.reason ? ` (${oneLine(result.reason)})` : ''}`)
+    const gap = `${id} returned no result${result && result.reason ? ` (${oneLine(result.reason)})` : ''}`
+    addGap(gap)
+    unverified.push(gap)
     return
   }
   if (id === 'spec' && result.coverage && result.coverage.length) coverage = result.coverage.map((row) => ({ ...row }))
@@ -280,6 +286,7 @@ const preExisting = []
 let refuted = 0
 let uncertainLow = 0
 findings.forEach((f, i) => {
+  if (!verdicts[i]) unverified.push(`verifier for \`${f.file}:${f.line}\` returned no result`)
   const v = verdicts[i] || { verdict: 'UNCERTAIN', origin: f.origin, citation: 'the verifier returned no verdict' }
   f.verdict = v.verdict
   f.citation = oneLine(v.citation)
@@ -369,6 +376,10 @@ const tagList =
 const verdict = blocking.length
   ? `**Verdict: BLOCKING** — ${tagList} ${blocking.length === 1 ? 'is' : 'are'} confirmed and introduced by this diff.`
   : '**Verdict: NOT BLOCKING** — no confirmed C or H finding introduced by this diff.'
+const verification = { status: unverified.length ? 'INCOMPLETE' : 'COMPLETE', reasons: unverified }
+const verificationLine = `**Verification: ${verification.status}** — ${
+  verification.reasons.join('; ') || 'every required check passed, and every finder and verifier returned a result'
+}.`
 const count = (items) => SEVERITIES.map((s) => `${s}${items.filter((f) => f.severity === s).length}`).join(' ')
 const files = Number(args.files) || 0
 const summary = [
@@ -386,6 +397,8 @@ return [
   `## Code review: \`${args.base}\`...HEAD`,
   '',
   verdict,
+  '',
+  verificationLine,
   '',
   '### Introduced by this diff',
   '',

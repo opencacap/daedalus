@@ -26,6 +26,8 @@ Each reported finding gets a tag: its severity letter and a number, for example 
 
 **Verdict: <BLOCKING | NOT BLOCKING>** — <reason>
 
+**Verification: <COMPLETE | INCOMPLETE>** — <reason>
+
 ### Introduced by this diff
 
 <CONFIRMED findings with origin introduced, or "None.">
@@ -77,4 +79,10 @@ When the spec lens ran but returned no coverage block, write `Spec: <SPEC SOURCE
 ## Rules
 
 - The verdict is `BLOCKING` only when "Introduced by this diff" holds a C or H finding. Its reason names those tags, for example `H1 and H2 are confirmed and introduced by this diff.` Otherwise the verdict is `NOT BLOCKING` and its reason is `no confirmed C or H finding introduced by this diff.`
+- The verification status is on its own line after the verdict and never changes the verdict. It is `COMPLETE` only when no verification gap was recorded: every required check passed, and every finder and verifier returned a result. Its reason is then `every required check passed, and every finder and verifier returned a result.` Otherwise it is `INCOMPLETE`, and its reason names every verification gap, separated by `; `, for example ``check `npm test` failed; security returned no result.`` The verification gaps are:
+  - ``check `<command>` failed``: a check from the review config failed.
+  - ``check `<command>` not run: <reason>``: the host refused a check, or it timed out.
+  - `<lens id> returned no result`, with the reason in parentheses when the finder gave one: a finder failed or returned neither findings nor `NO ISSUES`.
+  - ``verifier for `<file>:<line>` returned no result``: a verifier failed or gave no verdict line.
+- A skipped lens, a review with no checks configured, and a scope gap that is not in the list above leave the status `COMPLETE`.
 - The summary is one paragraph. Name every scope gap in it, such as uncommitted changes that were not reviewed, a finder that returned no result, or a check that did not run.
