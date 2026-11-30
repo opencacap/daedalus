@@ -276,6 +276,8 @@ def run_round(repo, target, state, options, runner, workdir):
     if prompt and due:
         known.write_text(json.dumps(recheck.entries(due, disputes), indent=2) + "\n", encoding="utf-8")
         prompt += f" --recheck {shlex.quote(str(known))}"
+    if prompt and options.get("noChecks"):
+        prompt += " --no-checks"  # in CI, the project's checks run in the project's own jobs
 
     report = {"findings": []}
     if prompt and not reasons:

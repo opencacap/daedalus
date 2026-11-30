@@ -8,8 +8,7 @@
 #   publish  holds the bot's write credential and runs no model. It checks the artifact, posts the round,
 #            and sets the `daedalus-land` status check.
 #
-# Lines marked WIRING name driver options that are specified and not built yet. Until they are, this
-# file is a template and not a working workflow.
+# This file has not run on GitHub yet: go through the checklist in the README on a sandbox PR first.
 name: daedalus-land
 
 on:
@@ -152,19 +151,20 @@ jobs:
           # is one person's, and its usage limit stops rounds. For Bedrock, Vertex, or Foundry, set
           # CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX, or CLAUDE_CODE_USE_FOUNDRY and log in with OIDC.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          # WIRING: the review phase reads the PR with this read-only token, not with the credential
-          # of the config, and it finds the bot's state comment by the bot's login. The driver has no
-          # option for either yet, and both names are provisional.
-          DAEDALUS_LAND_READ_TOKEN: ${{ github.token }}
-          DAEDALUS_LAND_BOT: ${{ vars.DAEDALUS_LAND_BOT }}
+          # This job's read-only token. The driver reads the PR with it because `--read-credential`
+          # names it, and never with the credential of the config, which this job does not hold.
+          GITHUB_TOKEN: ${{ github.token }}
+          # The bot's login: the token above is another identity, and the state is the bot's comment.
+          BOT: ${{ vars.DAEDALUS_LAND_BOT }}
           PR_URL: ${{ steps.pr.outputs.url }}
           BASE: ${{ steps.pr.outputs.base }}
           BUDGET: ${{ inputs.budget }}
-        # WIRING: `--phase review` writes the round and posts nothing, and it passes `--no-checks` to
-        # the code review.
+        # `--phase review` writes the round and posts nothing, and it passes `--no-checks` to the code
+        # review. The model session gets neither token.
         run: |
           python3 "$GITHUB_WORKSPACE/daedalus/plugins/daedalus-land/driver/land.py" "$PR_URL" \
-            --phase review --dry-run "$ROUND_DIR" --target "origin/$BASE" ${BUDGET:+--budget "$BUDGET"}
+            --phase review --dry-run "$ROUND_DIR" --read-credential env:GITHUB_TOKEN --bot "$BOT" \
+            --target "origin/$BASE" ${BUDGET:+--budget "$BUDGET"}
 
       - name: Upload the round
         if: steps.pr.outputs.review == 'true'
@@ -214,9 +214,9 @@ jobs:
           DAEDALUS_LAND_GH_APP_KEY: ${{ secrets.DAEDALUS_LAND_GH_APP_KEY }}
           PR_URL: ${{ needs.review.outputs.url }}
           BASE: ${{ needs.review.outputs.base }}
-        # WIRING: `--phase publish` checks the directory as untrusted input, reads the state again,
-        # posts the round, and sets the status check. It calls no model. Exit status 1 means the round
-        # ran and could not be posted: the job fails, and so does the status check.
+        # `--phase publish` checks the directory as untrusted input, reads the state again, posts the
+        # round, and sets the status check. It calls no model. Exit status 1 means the round ran and
+        # could not be posted: the job fails.
         run: |
           python3 "$GITHUB_WORKSPACE/daedalus/plugins/daedalus-land/driver/land.py" "$PR_URL" \
             --phase publish --dry-run "$ROUND_DIR" --target "origin/$BASE"

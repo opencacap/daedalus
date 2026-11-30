@@ -4,7 +4,9 @@ The shared suites in `test_land_forge.py` run against every fake in FAKES, so a 
 offers the same neutral surface as FakeGitHub:
 
     url, settings, env, token     the PR URL, the `forge` config that reaches the fake, and the credential
-    push(repo)                    the PR head and the PR diff become those of the fixture repo
+    reader(login)                 a second credential, of another identity, as a CI job's read-only token is
+    push(repo, force)             the PR head and the PR diff become those of the fixture repo; a forced
+                                  push leaves the PR with that one commit
     blocks                        the round blocks posted: {"body", "head", "comments": [{"path", "line",
                                   "startLine", "level": "line" | "file", "body"}]}
     state_body, state             the state comment's body, and the state decoded from it (None without one)
@@ -16,7 +18,7 @@ offers the same neutral surface as FakeGitHub:
     finding_body(id)              the current body of the comment that carries a finding's marker
     fail(kind, status, times)     the next write requests of that kind fail
     limit(kind, retry_after)      the next write request of that kind is rate limited once
-    edit_state(by), delete_state(), advance_state(), garble_state()
+    edit_state(by), delete_state(), advance_state(), garble_state(), corrupt_state()
     post_as(user, body), reply_as(user, finding_id, body), state_from(user, state)
     replies_in(finding_id)        the replies in a finding's thread, oldest first: [(author, body)]
     resolve(finding_id)           a person resolves the finding's thread
@@ -131,8 +133,9 @@ class FakeGitHub:
     def env(self):
         return {"LAND_TEST_FORGE_TOKEN": self.token}
 
-    def push(self, repo):
+    def push(self, repo, force=False):
         self.head = repo.git("rev-parse", "HEAD")
+        self.commits = [self.head] if force else [*getattr(self, "commits", []), self.head]
         self.patches = {}
         for part in re.split(r"^diff --git ", repo.git("diff", f"{self.target}...HEAD"), flags=re.M)[1:]:
             path = re.search(r"^\+\+\+ b/(.*)$", part, re.M)
@@ -202,6 +205,18 @@ class FakeGitHub:
     def garble_state(self):
         note = self.state_note
         note["body"] = note["body"] + "\n" + STATE.search(note["body"])[0] + "\n"
+
+    def corrupt_state(self):
+        """The marker still looks like one, and what it holds is no longer compressed data."""
+        note = self.state_note
+        packed = base64.b64decode(STATE.search(note["body"])[1])
+        broken = base64.b64encode(packed[:10] + b"\xff" * 8 + packed[10:]).decode("ascii")
+        note["body"] = STATE.sub(lambda _: f"<!-- daedalus-land:state v1 {broken} -->", note["body"])
+
+    def reader(self, login="ci-reader"):
+        token = f"fake-read-only-credential-of-{login}"
+        self.logins[token] = login
+        return token
 
     def post_as(self, user, body, user_type="User"):
         return self.add_note(user, body, user_type)
@@ -351,6 +366,8 @@ class FakeGitHub:
                 "user": self.user(self.author), "head": {"sha": self.head, "repo": {"full_name": f"{self.owner}/{self.repo}"}},
                 "base": {"ref": self.target, "sha": "0" * 40, "repo": {"full_name": f"{self.owner}/{self.repo}"}},
             }, {}
+        if (method, path) == ("GET", f"{pull}/commits"):
+            return self.paged([{"sha": sha} for sha in self.commits], query)
         if (method, path) == ("GET", f"{pull}/files"):
             return self.paged([{"filename": name, "patch": patch} for name, patch in self.patches.items()], query)
         if path == f"{repo}/issues/{self.number}/comments":
@@ -476,8 +493,8 @@ class FakeGitLab(FakeGitHub):
     def settings(self):
         return {"gitlab": {"apiUrl": self.api, "credential": {"kind": "token", "token": "env:LAND_TEST_FORGE_TOKEN"}}}
 
-    def push(self, repo):
-        super().push(repo)
+    def push(self, repo, force=False):
+        super().push(repo, force)
         base = repo.git("merge-base", self.target, "HEAD")
         self.versions.insert(0, {"id": self.new_id(), "head_commit_sha": self.head, "base_commit_sha": base,
                                  "start_commit_sha": base, "_patches": dict(self.patches)})
@@ -676,6 +693,8 @@ class FakeGitLab(FakeGitHub):
                 "diff_refs": latest and {"base_sha": latest["base_commit_sha"], "start_sha": latest["start_commit_sha"],
                                          "head_sha": latest["head_commit_sha"]},
             }, {}
+        if (method, path) == ("GET", f"{mr}/commits"):
+            return self.paged([{"id": sha} for sha in reversed(self.commits)], query)  # GitLab lists the newest first
         if (method, path) == ("GET", f"{mr}/versions"):
             return self.paged([self.public(version) for version in self.versions], query)
         match = re.fullmatch(rf"{mr}/versions/(\d+)", path)

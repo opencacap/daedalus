@@ -177,6 +177,13 @@ class GitLab:
                 "fork": raw["source_project_id"] != raw["target_project_id"],
             }
 
+    def commits(self):
+        with shaped("a commit"):
+            found = [raw["id"] for raw in self.pages(f"{self.mr}/commits")]
+            if not all(isinstance(sha, str) and SHA.fullmatch(sha) for sha in found):
+                raise ValueError
+        return found
+
     def author(self, raw):
         """Return the username of who wrote a note or an MR, and keep the user's id. A deleted account has no author."""
         user = raw.get("author") or {}

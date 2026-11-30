@@ -19,6 +19,7 @@ The operations:
 
     identity()                          the login of the configured credential
     pull_request()                      the PR
+    commits()                           the SHA of every commit of the PR, as the forge lists them
     comments()                          every comment on the PR, oldest first
     replies(cursor)                     (the comments newer than `cursor`, oldest first, each with `permission`
                                         and its own `cursor`; the cursor after all of them)
@@ -49,8 +50,8 @@ import urllib.request
 
 from ..gitio import Stop
 
-OPERATIONS = ("identity", "pull_request", "comments", "replies", "resolved", "permission", "last_editor", "read_comment",
-              "post_note", "post_block", "edit_comment", "reply", "set_status", "link")
+OPERATIONS = ("identity", "pull_request", "commits", "comments", "replies", "resolved", "permission", "last_editor",
+              "read_comment", "post_note", "post_block", "edit_comment", "reply", "set_status", "link")
 # All provisional: see the README.
 TIMEOUT_SECONDS = 30  # one HTTP call
 READ_RETRIES = 2  # reruns of a read that failed in transit or with a 5xx; a write is never sent twice
@@ -150,12 +151,19 @@ class Client:
                 raise ForgeError(f"{where}: HTTP {status} with a body that is not JSON", status) from None
 
 
-def connect(url, settings, client=None):
-    """Return the adapter for the PR or MR at `url`. `settings` is the `forge` section of the config."""
+def connect(url, settings, client=None, read_credential=None):
+    """Return the adapter for the PR or MR at `url`. `settings` is the `forge` section of the config.
+
+    `read_credential` is a reference to a token that takes the place of the config's credential, which is
+    then never resolved: the review job of a CI setup holds a read-only token and no other.
+    """
     from . import github, gitlab  # an adapter imports this module
 
     for name, adapter in (("github", github), ("gitlab", gitlab)):
         if adapter.matches(url):
-            return adapter.connect(url, settings.get(name) or {}, client or Client())
+            section = settings.get(name) or {}
+            if read_credential and isinstance(section, dict):
+                section = {**section, "credential": {"kind": "token", "token": read_credential}}
+            return adapter.connect(url, section, client or Client())
     raise Stop("the URL is not a pull request the driver knows: expected https://<host>/<owner>/<repo>/pull/<number> "
                "or https://<host>/<group>/<project>/-/merge_requests/<number>")

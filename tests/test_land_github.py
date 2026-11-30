@@ -84,6 +84,24 @@ class CommandLineTest(GitHubCase):
         self.assertEqual([name for name in session if name in (*self.fake.env, "GH_TOKEN", "GITHUB_TOKEN")], [])
         self.assertNotIn(self.fake.token, json.dumps(session))
 
+    @unittest.skipUnless(os.name == "posix", "the fake claude executable needs POSIX exec bits")
+    def test_the_model_session_of_the_review_phase_never_sees_the_read_credential(self):
+        self.push(**{"src/app.py": numbered(21)})
+        claude = self.tmp / "claude"
+        claude.write_text(FAKE_CLAUDE, encoding="utf-8")
+        claude.chmod(0o755)
+        seen, token = self.tmp / "session-env.json", self.fake.reader("ci-reader")
+        env = {**GIT_ENV, "LAND_TEST_READ_TOKEN": token, "DAEDALUS_LAND_CLAUDE": str(claude), "FAKE_CLAUDE_ENV": str(seen)}
+
+        done = subprocess.run([sys.executable, "-B", str(DRIVER), self.fake.url, "--phase", "review", "--path", "skill",
+                               "--dry-run", str(self.out("r1")), "--read-credential", "env:LAND_TEST_READ_TOKEN",
+                               "--bot", self.fake.bot], cwd=self.repo.root, env=env, capture_output=True, text=True)
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        session = json.loads(seen.read_text(encoding="utf-8"))
+        self.assertNotIn("LAND_TEST_READ_TOKEN", session)
+        self.assertNotIn(token, json.dumps(session))
+
 
 class PostingTest(GitHubCase):
     def test_a_review_that_github_refuses_goes_again_with_every_comment_on_its_file(self):

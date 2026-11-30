@@ -317,6 +317,17 @@ class PublishSuite:
         self.assertEqual(sum("daedalus-land:state" in note["body"] for note in self.fake.notes), 1)
         self.assertEqual([f["id"] for f in self.fake.state["findings"]], ["F1", "F2"])
 
+    def test_a_state_marker_with_corrupt_data_is_an_unreadable_state_comment(self):
+        self.first_round()
+        self.fake.corrupt_state()
+        self.next_push()
+
+        second = self.round("r2", replay=later("F1"))
+
+        self.assertEqual(second.report["kind"], "full")
+        self.assertIn("the state comment was unreadable", " ".join(second.report["notes"]))
+        self.assertEqual([f["id"] for f in self.fake.state["findings"]], ["F1", "F2"])
+
     def test_after_a_failed_state_write_the_next_round_adopts_the_posted_comments(self):
         head = self.push(**{"src/app.py": numbered(20) + ADDED})
         self.review("r1", replay=[recorded(core_report(finding(line="22", title="add subtracts")))])
@@ -425,6 +436,28 @@ class PublishSuite:
         self.assertEqual(self.fake.writes, ["state", "status"])
         self.assertEqual(self.fake.state["findings"], [])
 
+    def test_a_round_for_a_commit_outside_the_pr_is_rejected_and_nothing_is_written(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.review("r1", replay=[recorded(core_report())])  # a round that passes, on a commit...
+        self.repo.commit(**{"src/app.py": numbered(22)})
+        self.fake.push(self.repo, force=True)  # ...that the PR no longer has
+
+        with self.assertRaisesRegex(publish.Rejected, "payload rejected: its head is not a commit of this pull request"):
+            self.publish("r1")
+
+        self.assertEqual(self.fake.writes, [])
+
+    def test_a_round_for_an_older_commit_of_the_pr_is_published_on_that_commit(self):
+        first = self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.review("r1", replay=[recorded(core_report(finding(line="22")))])
+        self.next_push()  # the round ends after a new push
+
+        outcome = self.publish("r1")
+
+        self.assertTrue(outcome["posted"])
+        self.assertEqual(self.fake.blocks[0]["head"], first)
+        self.assertEqual(self.fake.statuses, [(first, "failing", "blocked: 1 blocking (F1 H)")])
+
     def test_a_state_too_large_for_a_comment_makes_the_round_incomplete(self):
         self.push(**{"src/app.py": numbered(20) + ADDED})
         self.review("r1", replay=[recorded(core_report(finding(line="22")))])
@@ -484,7 +517,150 @@ class RepliesSuite:
         self.assertNotEqual(posted["id"], thread)
 
 
-SUITES = (DryRunSuite, PublishSuite, RepliesSuite)
+FAKE_CLAUDE_THAT_MUST_NOT_RUN = """\
+#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+
+Path(os.environ["FAKE_CLAUDE_CALLED"]).write_text("called")
+sys.exit(1)
+"""
+
+
+class PhaseSuite:
+    """The two CI jobs: `--phase review` holds a read-only token, and `--phase publish` holds no model."""
+
+    def phase(self, phase, name, *args, replay=None, env=None):
+        command = [sys.executable, "-B", str(DRIVER), self.fake.url, "--phase", phase, "--dry-run", str(self.out(name)), *args]
+        if replay is not None:
+            replay_file = self.tmp / "replay.json"
+            replay_file.write_text(json.dumps(list(replay)), encoding="utf-8")
+            command += ["--replay", str(replay_file)]
+        return subprocess.run(command, cwd=self.repo.root, env={**GIT_ENV, **(env or {})}, capture_output=True, text=True)
+
+    def review_phase(self, name, *args, replay=()):
+        """The review job: the token of another identity than the bot, and no write credential anywhere."""
+        self.read_token = self.fake.reader("ci-reader")
+        done = self.phase("review", name, "--read-credential", "env:LAND_TEST_READ_TOKEN", "--bot", self.fake.bot, *args,
+                          replay=replay, env={"LAND_TEST_READ_TOKEN": self.read_token})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return Round(done, self.out(name))
+
+    def publish_phase(self, name, env=None):
+        """The publish job: the credential of the config, and no replay runner."""
+        return self.phase("publish", name, env={**self.fake.env, **(env or {})})
+
+    def test_the_review_phase_reads_with_its_own_token_and_resolves_no_write_credential(self):
+        head = self.push(**{"src/app.py": numbered(20) + ADDED})
+
+        # The variable that the config's credential names is not set: resolving it would stop the round.
+        first = self.review_phase("r1", replay=[recorded(core_report(finding(line="22")))])
+
+        self.assertEqual(self.fake.writes, [])
+        self.assertEqual({request["auth"] for request in self.fake.requests}, {f"Bearer {self.read_token}"})
+        self.assertEqual(first.payload["head"], head)
+        self.assertEqual(first.payload["block"]["body"], "Round 1: 1 new finding (F1 H)")
+        self.assertEqual(first.state["identity"], self.fake.bot)
+
+    def test_the_review_phase_finds_the_state_that_the_bot_posted(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.review_phase("r1", replay=[recorded(core_report(finding(line="22")))])
+        self.publish("r1")
+        self.push(**{"src/app.py": numbered(20) + ADDED + "print(add(1, 2))\n"})
+
+        second = self.review_phase("r2", replay=later("F1"))
+
+        self.assertEqual((second.report["round"], second.report["kind"]), (2, "delta"))
+        self.assertEqual(second.state["revision"], 2)
+
+    def test_the_review_phase_passes_no_checks_to_the_code_review_and_a_local_round_does_not(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+
+        in_ci = self.review_phase("ci", replay=[recorded(core_report())])
+        local = self.review("local", replay=[recorded(core_report())])
+
+        self.assertIn(" --no-checks", in_ci.report["calls"][0]["prompt"])
+        self.assertNotIn("--no-checks", local.report["calls"][0]["prompt"])
+
+    @unittest.skipUnless(os.name == "posix", "the fake claude executable needs POSIX exec bits")
+    def test_the_publish_phase_posts_the_directory_and_runs_no_model(self):
+        head = self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.review_phase("r1", replay=[recorded(core_report(finding(line="22")))])
+        claude, called = self.tmp / "claude", self.tmp / "claude-was-called"
+        claude.write_text(FAKE_CLAUDE_THAT_MUST_NOT_RUN, encoding="utf-8")
+        claude.chmod(0o755)
+
+        done = self.publish_phase("r1", env={"DAEDALUS_LAND_CLAUDE": str(claude), "FAKE_CLAUDE_CALLED": str(called)})
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(called.exists())
+        self.assertEqual(self.fake.writes, ["block", "state", "status"])
+        self.assertEqual(self.fake.statuses, [(head, "failing", "blocked: 1 blocking (F1 H)")])
+        self.assertEqual((self.fake.state["revision"], self.fake.state["identity"]), (1, self.fake.bot))
+        self.assertIn("blocked: 1 blocking (F1 H)", done.stdout)
+        self.assertIn("Posted to ", done.stdout)
+        self.assertNotIn(self.fake.token, done.stdout + done.stderr)
+
+    def test_the_publish_phase_rejects_a_directory_that_was_tampered_with(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        first = self.review_phase("r1", replay=[recorded(core_report(finding(line="22")))])
+        (first.out / "payload.json").write_text(json.dumps({**first.payload, "event": "APPROVE"}), encoding="utf-8")
+
+        done = self.publish_phase("r1")
+
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("land.py: payload rejected", done.stderr)
+        self.assertEqual(self.fake.writes, [])
+
+    def test_the_publish_phase_posts_nothing_when_the_state_changed_since_the_review(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.review_phase("r1", replay=[recorded(core_report(finding(line="22")))])
+        self.publish("r1")
+        head = self.push(**{"src/app.py": numbered(20) + ADDED + "print(add(1, 2))\n"})
+        self.review_phase("r2", replay=later("F1"))
+        self.fake.advance_state()
+
+        done = self.publish_phase("r2")
+
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("was not posted: the state changed during the round", done.stderr)
+        self.assertEqual(self.fake.writes[3:], ["status"])
+        self.assertEqual(self.fake.statuses[-1][:2], (head, "failing"))
+
+    def test_the_publish_phase_stops_without_the_write_credential(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.review_phase("r1", replay=[recorded(core_report(finding(line="22")))])
+        self.fake.requests.clear()
+
+        done = self.phase("publish", "r1")  # the variable that the config names is not set
+
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("LAND_TEST_FORGE_TOKEN is not set", done.stderr)
+        self.assertEqual(self.fake.requests, [])
+
+    def test_a_phase_without_what_it_needs_is_a_usage_error(self):
+        self.push(**{"src/app.py": numbered(21)})
+        directory = ["--dry-run", str(self.out("r1"))]
+        cases = {
+            "review without a read credential": ["--phase", "review", "--bot", self.fake.bot, *directory],
+            "review without the bot": ["--phase", "review", "--read-credential", "env:LAND_TEST_READ_TOKEN", *directory],
+            "review without a directory": ["--phase", "review", "--read-credential", "env:LAND_TEST_READ_TOKEN",
+                                           "--bot", self.fake.bot],
+            "publish without a directory": ["--phase", "publish"],
+            "publish with a read credential": ["--phase", "publish", "--read-credential", "env:LAND_TEST_READ_TOKEN", *directory],
+            "a read credential without a phase": ["--read-credential", "env:LAND_TEST_READ_TOKEN", *directory],
+            "the bot without a phase": ["--bot", self.fake.bot, *directory],
+        }
+        for name, args in cases.items():
+            with self.subTest(name):
+                done = self.land(*args, replay=[recorded(core_report())], env={"LAND_TEST_READ_TOKEN": self.fake.token})
+
+                self.assertEqual(done.returncode, 2)
+                self.assertIn("land.py: error:", done.stderr)
+                self.assertEqual(self.fake.requests, [])
+
+
+SUITES = (DryRunSuite, PublishSuite, RepliesSuite, PhaseSuite)
 for name, fake in FAKES.items():
     for suite in SUITES:
         case = f"{name.capitalize()}{suite.__name__.removesuffix('Suite')}Test"

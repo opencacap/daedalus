@@ -2,6 +2,8 @@
 
 Usage: land.py <PR URL> [--dry-run <dir>] [--target <ref>] [--full] [--budget <usd>] [--path workflow|skill]
        land.py --state-file <path> --target <ref> --dry-run <dir> [--full] [--budget <usd>] [--path workflow|skill]
+       land.py <PR URL> --phase review --dry-run <dir> --read-credential <env:NAME | file:PATH> --bot <login> [...]
+       land.py <PR URL> --phase publish --dry-run <dir> [--target <ref>]
 """
 import argparse
 import json
@@ -32,23 +34,78 @@ def forge_settings(repo, ref):
     return base and config.load(repo, base, commit(repo, "HEAD"))[0]["forge"]
 
 
-def begin(repo, url, named_target):
-    """Connect to the PR's forge and read what the round starts from. Return the adapter, the start, and the target.
+def connect(repo, url, named_target, read_credential=None):
+    """Connect to the PR's forge. Return the adapter, the forge settings, and the ref at which they were read.
 
     The credential is named in the config, and the config is read at the merge base with the target, which
     only the forge knows. So the forge settings come first from `--target`, or from the remote's default
-    branch, and they must be the same at the PR's real target.
+    branch, and `settled_target` checks that they are the same at the PR's real target. With
+    `read_credential`, the review phase's own token is used, and the config's credential is not resolved.
     """
     first = named_target or DEFAULT_BRANCH
     settings = forge_settings(repo, first)
     if settings is None:
         raise Stop(f"'{first}' does not resolve to a commit that shares history with HEAD: pass --target <ref>, "
                    "the ref at which the config with the forge credential is read")
-    adapter = forge.connect(url, settings)
+    if read_credential:
+        credential.resolve(read_credential, "--read-credential")  # a message that names the option, not a config key
+    adapter = forge.connect(url, settings, read_credential=read_credential)
     # The model session inherits this process's environment, and it must never see a forge credential.
-    for name in credential.env_names(settings):
+    for name in credential.env_names({"config": settings, "read": read_credential}):
         os.environ.pop(name, None)
-    start = publish.read(adapter, repo)
+    return adapter, settings, first
+
+
+def settled_target(repo, pr, named_target, settings, first):
+    """Return the ref of the PR's target branch, once the forge settings there are the ones that were used."""
+    target = named_target or next((ref for ref in (f"origin/{pr['target']}", pr["targetSha"]) if commit(repo, ref)), None)
+    if not target or not merge_base(repo, target, "HEAD"):
+        raise Stop(f"the PR's target branch {pr['target']} is not in this checkout: "
+                   f"run `git fetch origin {pr['target']}`, or pass --target <ref>")
+    if forge_settings(repo, target) != settings:
+        raise Stop(f"the forge settings at {target} are not those at {first}: pass --target {target}")
+    return target
+
+
+def publish_phase(url, named_target, directory):
+    """Post the round that the review phase wrote to `directory`, and return the exit status. No model runs here."""
+    reached = False
+    try:
+        repo = git(Path.cwd(), "rev-parse", "--show-toplevel").strip()
+        adapter, settings, first = connect(repo, url, named_target)
+        settled_target(repo, adapter.pull_request(), named_target, settings, first)
+        reached = True
+        posted = publish.publish(adapter, directory)
+    except Stop as stop:
+        print(f"land.py: {stop}", file=sys.stderr)
+        return 1 if reached else 2  # 1: the round ran in the review phase, and posting it failed
+    if not posted["posted"]:
+        print(f"land.py: the round was not posted: {'; '.join(posted['reasons'])}", file=sys.stderr)
+        return 1
+    print(posted["gate"]["summary"])
+    print(f"Posted to {adapter.link(posted['comment'])}")
+    return 0
+
+
+def check_phase(parser, args):
+    """Refuse the options that a CI phase cannot run with. Nothing about a phase is read from the environment."""
+    review = args.phase == "review"
+    if args.phase and not (args.pr and args.dry_run):
+        parser.error("--phase needs a PR URL and --dry-run <dir>, the directory that the review phase writes "
+                     "and the publish phase posts")
+    if review and not (args.read_credential and args.bot):
+        parser.error("--phase review needs --read-credential and --bot")
+    if not review and (args.read_credential or args.bot):
+        parser.error("--read-credential and --bot go with --phase review only")
+
+
+def begin(repo, url, named_target, read_credential=None, bot=None):
+    """Connect to the PR's forge and read what the round starts from. Return the adapter, the start, and the target.
+
+    `bot` is the identity that posts, where the credential that reads is another one: see `connect`.
+    """
+    adapter, settings, first = connect(repo, url, named_target, read_credential)
+    start = publish.read(adapter, repo, bot)
     pr = start["pr"]
     if not pr["open"]:
         raise Stop("the pull request is closed")
@@ -57,13 +114,7 @@ def begin(repo, url, named_target):
         raise Stop(f"the checkout is at {head[:7]}, and the PR head is {pr['head'][:7]}: check out the PR head, then run again")
     if git(repo, "status", "--porcelain", "--untracked-files=no").strip():
         raise Stop("the checkout has uncommitted changes: a round reviews the PR head only")
-    target = named_target or next((ref for ref in (f"origin/{pr['target']}", pr["targetSha"]) if commit(repo, ref)), None)
-    if not target or not merge_base(repo, target, head):
-        raise Stop(f"the PR's target branch {pr['target']} is not in this checkout: "
-                   f"run `git fetch origin {pr['target']}`, or pass --target <ref>")
-    if forge_settings(repo, target) != settings:
-        raise Stop(f"the forge settings at {target} are not those at {first}: pass --target {target}")
-    return adapter, start, target
+    return adapter, start, settled_target(repo, pr, named_target, settings, first)
 
 
 def main(argv=None):
@@ -80,21 +131,30 @@ def main(argv=None):
                         help="the daedalus-core plugin directory (default: the one next to this plugin)")
     parser.add_argument("--replay", metavar="FILE", help="replay recorded runner results instead of calling claude")
     parser.add_argument("--replies-file", metavar="PATH", help="with --state-file: read the new replies from this file")
+    parser.add_argument("--phase", choices=("review", "publish"),
+                        help="in CI: `review` writes the round to --dry-run and posts nothing; `publish` posts that directory")
+    parser.add_argument("--read-credential", metavar="REF",
+                        help="with --phase review: the read-only token to read the forge with, as env:<NAME> or file:<path>")
+    parser.add_argument("--bot", metavar="LOGIN", help="with --phase review: the identity that posts, whose state is read")
     args = parser.parse_args(argv)
+    check_phase(parser, args)
     if args.pr and args.state_file:
         parser.error("pass a PR URL or --state-file, not both")
     if not args.pr and not (args.dry_run and args.state_file and args.target):
         parser.error("pass a PR URL, or --state-file with --target and --dry-run")
     if args.budget is not None and args.budget <= 0:
         parser.error("--budget must be above 0")
+    if args.phase == "publish":
+        return publish_phase(args.pr, args.target, args.dry_run)
 
     result = posted = None
     try:
         repo = git(Path.cwd(), "rev-parse", "--show-toplevel").strip()
-        options = {"full": args.full, "budget": args.budget, "path": args.path, "spec": args.spec}
+        options = {"full": args.full, "budget": args.budget, "path": args.path, "spec": args.spec,
+                   "noChecks": args.phase == "review"}
         adapter, before, target = None, None, args.target
         if args.pr:
-            adapter, start, target = begin(repo, args.pr, args.target)
+            adapter, start, target = begin(repo, args.pr, args.target, args.read_credential, args.bot)
             before = start["state"]
             options.update(notes=start["notes"], reasons=start["reasons"], stateLimit=adapter.comment_limit)
             if not start["reasons"]:

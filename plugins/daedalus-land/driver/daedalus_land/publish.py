@@ -267,10 +267,16 @@ def publish(adapter, directory):
     `posted` is False when the round did not reach the forge: the state was edited by someone else, it
     changed during the round, or it does not fit in a comment. The gate is then `incomplete`. A directory
     that is malformed raises Rejected before any request, and a forge failure partway raises ForgeError.
+    A directory for a commit that is not one of this PR's raises Rejected before any write.
     """
     payload, state, decided, notes = validated(directory, adapter.comment_limit)
+    # The block, the state, and the status check all go to `head`, the one commit that `validated` checked.
     head, block = payload["head"], payload["block"]
     current = read(adapter)
+    # The directory is untrusted, and so is the commit it names: without this, a round could put a passing
+    # status on a commit of another branch. An earlier head of the PR counts, since a round may end after a push.
+    if head != current["pr"]["head"] and head not in adapter.commits():
+        raise Rejected("payload rejected: its head is not a commit of this pull request")
     before, reasons = current["state"], list(current["reasons"])
     if not reasons and state["identity"] != current["identity"]:
         raise Stop(f"forge identity changed: {states.one_line(state['identity'])} -> {current['identity']}")
