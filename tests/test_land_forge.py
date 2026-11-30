@@ -367,15 +367,18 @@ class PublishSuite:
 
         self.publish("r1")
 
-        # The block, a comment on a file, the state (refused once), the state again, the status: each write
-        # waits a second after the one before, and the refused one waits as long as the forge said.
-        self.assertEqual(self.fake.writes, ["block", "comment", "state", "state", "status"])
-        self.assertEqual(self.sleeps, [1.0, 1.0, 7, 1.0])
+        # The block with its comment on a file, the state (refused once), the state again, the status: each
+        # write waits a second after the one before, and the refused one waits as long as the forge said.
+        # A forge posts a block in its own number of requests (GitHub: 2, GitLab: 2 drafts and the publish).
+        self.assertEqual(self.fake.writes, [*self.fake.FILE_ROUND_WRITES, "state", "state", "status"])
+        sent = sum(request["method"] != "GET" for request in self.fake.requests)
+        self.assertEqual(self.sleeps, [1.0] * (sent - 3) + [7, 1.0])
         self.assertEqual(self.fake.state["revision"], 1)
 
     def test_a_malformed_or_oversized_payload_is_rejected_before_any_request(self):
         self.push(**{"src/app.py": numbered(20) + ADDED})
         self.review("r1", replay=[recorded(core_report(finding(line="22")))])
+        limit = self.adapter().comment_limit
         self.fake.requests.clear()
         original = {name: (self.out("r1") / name).read_text(encoding="utf-8") for name in ("payload.json", "gate.json")}
 
@@ -391,7 +394,7 @@ class PublishSuite:
             "an anchor on another commit": ("payload.json", lambda payload: comment(payload)["anchor"].update(headSha="0" * 40)),
             "a path out of the repository": ("payload.json", lambda payload: comment(payload)["anchor"].update(path="../x")),
             "a body over the forge's limit": ("payload.json", lambda payload: comment(payload).update(
-                body=comment(payload)["body"] + "x" * 70000)),
+                body=comment(payload)["body"] + "x" * limit)),
             "a block body of several lines": ("payload.json", lambda payload: payload["block"].update(body="Round 1\n\n/approve")),
             "a gate that the state does not give": ("gate.json", lambda gate: gate.update(
                 state="pass", summary="pass: 0 blocking, 0 non-blocking open", blocking=[])),
@@ -413,7 +416,8 @@ class PublishSuite:
         self.push(**{"src/app.py": numbered(20) + ADDED})
         self.review("r1", replay=[recorded(core_report(finding(line="22")))])
         state = json.loads((self.out("r1") / "state.json").read_text(encoding="utf-8"))
-        state["findings"][0]["code"] = os.urandom(60000).hex()  # random text does not compress
+        # Random text does not compress, so this state is larger than the forge's longest comment.
+        state["findings"][0]["code"] = os.urandom(self.adapter().comment_limit).hex()
         (self.out("r1") / "state.json").write_text(json.dumps(state), encoding="utf-8")
 
         outcome = self.publish("r1")
