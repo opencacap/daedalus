@@ -11,9 +11,9 @@
     },
     "recheck": {
       "defects": {
-        "lowest": {"file": "shop/coupons.py", "code": "min\\("},
+        "lowest": {"file": "shop/coupons.py", "code": "min\\(", "match": "lowest|smallest|\\bmin\\b|\\bmax\\b"},
         "split": {"file": "shop/coupons.py", "code": "people"},
-        "none-percent": {"file": "shop/coupons.py", "code": "percent|COUPONS\\.get", "match": "None|unknown|TypeError"}
+        "none-percent": {"file": "shop/coupons.py", "code": "percent|COUPONS\\.get", "match": "TypeError|crash|raises"}
       },
       "find": {"1": ["none-percent", "split"], "2": ["lowest"]},
       "after": {
