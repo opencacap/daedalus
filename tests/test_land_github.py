@@ -12,7 +12,7 @@ import sys
 import unittest
 from unittest import mock
 
-from land_fixtures import GIT_ENV, DRIVER, core_report, finding, numbered, recorded
+from land_fixtures import GIT_ENV, DRIVER, core_report, finding, numbered, rechecked, recorded
 from land_forge_fakes import FakeGitHub
 from test_land_forge import ADDED, ForgeCase
 
@@ -104,7 +104,8 @@ class PostingTest(GitHubCase):
         self.round("r1", replay=[recorded(core_report(finding(line="2-3", code="line 2\nline 3")))])
         self.fake.delete_state()
 
-        self.round("r2", replay=[recorded(core_report())])
+        still = rechecked("F1", line="2-3", code="line 2\nline 3")
+        self.round("r2", replay=[recorded(core_report(recheck=[still]))])
 
         adopted, = self.fake.state["findings"]
         self.assertEqual((adopted["line"], adopted["code"], adopted["claim"]),
@@ -116,7 +117,9 @@ class PostingTest(GitHubCase):
         self.round("r1", replay=[recorded(core_report(finding(line="22"), finding(line="21"), finding(line="2")))])
         self.fake.delete_state()
 
-        self.round("r2", replay=[recorded(core_report(finding(line="22", severity="L")))])
+        still = [rechecked(name) for name in ("F1", "F2", "F3")]
+        self.round("r2", replay=[recorded(core_report(finding(line="22", severity="L"), recheck=still)),
+                                 recorded({"matches": []}, cost=0.01)])
 
         self.assertEqual([f["id"] for f in self.fake.state["findings"]], ["F1", "F2", "F3", "F4"])
 
