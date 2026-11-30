@@ -1,0 +1,32 @@
+schema_version: "1.1"
+name: recheck-empty-diff
+description: With --recheck and no changes, the review does not stop. It runs only the recheck, starts no finder, and reports the result in the JSON object.
+tags: [options, recheck, json, scope]
+context:
+  scaffold_script: fixture.sh
+execution:
+  model: claude-sonnet-5-5
+  max_turns: 25
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, Bash]
+  prompt: /daedalus-core:code-review --json --recheck .review/known.json
+graders:
+  - name: reply-is-one-json-object
+    type: regex
+    pattern: '^\s*\{[\s\S]*\}\s*$'
+  - name: reviewed-not-stopped
+    type: regex
+    pattern: '"status":\s*"reviewed"'
+  - name: known-finding-is-open
+    type: regex
+    pattern: '"recheck":\s*\[\s*\{\s*"id":\s*"percent-operands",\s*"result":\s*"open",\s*"file":\s*"src/money\.py",\s*"line":\s*"(?:\d+-)?11"'
+  - name: no-lens-ran
+    type: regex
+    pattern: '"lenses":\s*\{\s*"run":\s*\[\s*\]'
+  - name: not-blocking
+    type: regex
+    pattern: '"verdict":\s*\{\s*"value":\s*"NOT BLOCKING",\s*"reason":\s*"no confirmed C or H finding introduced by this diff\."'
+  - name: recheck-verifier-ran
+    type: tool_used
+    tool: Agent
+    min: 1

@@ -19,7 +19,7 @@ You check one finding from a code review. Someone else wrote it, and it may be w
 
 ## Origin
 
-Run the diff you were given. The origin is `introduced` when the defective lines are added or changed by the diff, or when the diff breaks code that worked before. Otherwise it is `pre-existing`. A finding that cites a requirement of the spec this change implements is `introduced`.
+Get the diff the way you were told: run the command, or read the patch file. The origin is `introduced` when the defective lines are added or changed by the diff, or when the diff breaks code that worked before. Otherwise it is `pre-existing`. A finding that cites a requirement of the spec this change implements is `introduced`.
 
 ## Output
 

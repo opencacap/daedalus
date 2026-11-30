@@ -14,6 +14,7 @@ VERDICT = re.compile(r"\*\*Verdict: (BLOCKING|NOT BLOCKING)\*\*")
 VERIFIED = re.compile(r"^- Verifier: (CONFIRMED|UNCERTAIN)\b", re.M)
 LENSES_RUN = re.compile(r"Lenses run: ([^.\n]*)")
 FINDING = re.compile(r"^\*\*([CHML])\d+ — .*\*\*\n- Location: `([^`]+?):(\d+)(?:-(\d+))?`", re.M)
+LINES = re.compile(r"(\d+)(?:-(\d+))?")
 
 
 def read_run(trace):
@@ -54,6 +55,30 @@ def findings(report):
     return found
 
 
+def parse(report):
+    """Return the verdict, the findings, and the lenses run of a Markdown or `--json` report."""
+    try:
+        data = json.loads(report)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        verdict = VERDICT.search(report)
+        ran = LENSES_RUN.search(report)
+        return verdict and verdict[1], findings(report), [lens.strip() for lens in ran[1].split(",")] if ran else []
+    found = []
+    for f in data.get("findings") or []:
+        lines = LINES.match(str(f.get("line")))
+        found.append(
+            {
+                "severity": str(f.get("severity") or "?"),
+                "file": f.get("file"),
+                "lines": (int(lines[1]), int(lines[2] or lines[1])) if lines else (0, 0),
+                "verified": f.get("verdict") in ("CONFIRMED", "UNCERTAIN"),
+            }
+        )
+    return (data.get("verdict") or {}).get("value"), found, (data.get("lenses") or {}).get("run") or []
+
+
 def matches(found, defect):
     start, end = defect.get("lines", (1, float("inf")))  # no lines: anywhere in the file
     return found["file"] == defect["file"] and found["lines"][0] <= end and start <= found["lines"][1]
@@ -83,9 +108,7 @@ def score(labels, path):
         defects = label.get("defects", [])
         for index, run in enumerate(runs):
             report, spawned = read_run(path.parent / run["tracePath"])
-            found = findings(report)
-            ran = LENSES_RUN.search(report)
-            ran = [lens.strip() for lens in ran[1].split(",")] if ran else []
+            verdict, found, ran = parse(report)
             ok = (
                 bool(report)
                 and set(label.get("lenses", [])) <= set(ran)
@@ -111,9 +134,8 @@ def score(labels, path):
             reported += len(found)
             true += sum(any(matches(f, d) for d in defects) for f in found)
             if label.get("clean"):
-                verdict = VERDICT.search(report)
                 clean_runs += 1
-                clean_blocking += bool(verdict) and verdict[1] == "BLOCKING"
+                clean_blocking += verdict == "BLOCKING"
     recalls = [hits / total for hits, total in by_run.values() if total]
     return {
         "ch_recall": ratio(ch_hits, ch_total),

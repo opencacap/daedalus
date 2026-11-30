@@ -53,6 +53,20 @@ Each reported finding gets a tag: its severity letter and a number, for example 
 Lenses run: <ids>. Lenses skipped: <id (reason), ...>. Findings: C<n> H<n> M<n> L<n> introduced, C<n> H<n> M<n> L<n> pre-existing, <n> need a human. Dropped: <n> suppressed, <n> refuted, <n> uncertain M/L. Config: <path, or none>. Checks: <`<command>` PASS | FAIL | NOT RUN, ...; or none>. Scope: <n> files, `<base>`...<HEAD, or HEAD plus uncommitted changes>. Scope gaps: <gaps, or none>.
 ```
 
+## Options
+
+- **`--recheck`.** Add this section between "Pre-existing" and "Spec coverage", with one line per known finding, in the order of the findings file. The citation is the whole text of the recheck verifier's `CITATION` line, with its `file:line`. Write `None.` when the file has no entry. Without `--recheck`, the report has no such section.
+
+  ```markdown
+  ### Recheck
+
+  - <id> — <fixed | open | refuted | cannot tell> — `<file>:<line>` — <citation>
+  ```
+
+- **`--no-checks`.** The "Checks" section is `Checks skipped by caller.`, and the summary says `Checks: skipped by caller.`
+- **`--diff`.** The summary's scope is ``<n> files, `<base>`...HEAD limited to patch `<the patch file's absolute path>`.``
+- **`--json`.** Write the JSON object of `json-report.md` in place of this report.
+
 ## Check entry
 
 ````markdown
@@ -84,5 +98,6 @@ When the spec lens ran but returned no coverage block, write `Spec: <SPEC SOURCE
   - ``check `<command>` not run: <reason>``: the host refused a check, or it timed out.
   - `<lens id> returned no result`, with the reason in parentheses when the finder gave one: a finder failed or returned neither findings nor `NO ISSUES`.
   - ``verifier for `<file>:<line>` returned no result``: a verifier failed or gave no verdict line.
-- A skipped lens, a review with no checks configured, and a scope gap that is not in the list above leave the status `COMPLETE`.
+  - ``recheck of `<id>` returned no result``: a recheck verifier failed or gave no result line.
+- A skipped lens, a review with no checks configured, checks skipped with `--no-checks`, and a scope gap that is not in the list above leave the status `COMPLETE`.
 - The summary is one paragraph. Name every scope gap in it, such as uncommitted changes that were not reviewed, a finder that returned no result, or a check that did not run.

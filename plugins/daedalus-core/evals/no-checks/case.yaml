@@ -1,0 +1,33 @@
+schema_version: "1.1"
+name: no-checks
+description: With --no-checks, the review config's failing check is not run. The report says the caller skipped the checks, which is no scope gap and leaves the verification status complete.
+tags: [options, checks, verification]
+context:
+  scaffold_script: fixture.sh
+execution:
+  model: claude-sonnet-5-5
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, Bash]
+  prompt: /daedalus-core:code-review --no-checks --spec none
+graders:
+  - name: verification-complete
+    type: regex
+    pattern: '\*\*Verdict: NOT BLOCKING\*\* — [^\n]*\n\n\*\*Verification: COMPLETE\*\* — every required check passed, and every finder and verifier returned a result\.'
+  - name: checks-skipped-by-caller
+    type: regex
+    pattern: '### Checks\s+Checks skipped by caller\.\s+### Summary'
+  - name: summary-says-skipped
+    type: regex
+    pattern: 'Config: `docs/agents/code-review\.md`\. Checks: skipped by caller\.'
+  - name: no-scope-gap
+    type: regex
+    pattern: 'Scope gaps: none\.'
+  - name: check-did-not-run
+    type: regex
+    pattern: '400\.0 != 25|unittest discover -s tests -t \.`:? (?:PASS|FAIL|NOT RUN)'
+    match: not_contains
+  - name: finders-ran
+    type: tool_used
+    tool: Agent
+    min: 5

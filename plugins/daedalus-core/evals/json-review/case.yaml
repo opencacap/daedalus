@@ -1,0 +1,36 @@
+schema_version: "1.1"
+name: json-review
+description: With --json, the whole reply is one JSON object that carries the blocking verdict, the verification status, and the seeded finding at its file and line.
+tags: [options, json]
+context:
+  scaffold_script: fixture.sh
+execution:
+  model: claude-sonnet-5-5
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, Bash]
+  prompt: /daedalus-core:code-review --json --spec none
+graders:
+  - name: reply-is-one-json-object
+    type: regex
+    pattern: '^\s*\{[\s\S]*\}\s*$'
+  - name: reviewed-with-shas
+    type: regex
+    pattern: '"version":\s*1,\s*"status":\s*"reviewed",\s*"base":\s*"[0-9a-f]{7,40}",\s*"mergeBase":\s*"[0-9a-f]{7,40}",\s*"head":\s*"[0-9a-f]{7,40}"'
+  - name: blocking-verdict-value
+    type: regex
+    pattern: '"verdict":\s*\{\s*"value":\s*"BLOCKING",\s*"reason":\s*"[CH]\d+ [^"]*introduced by this diff\."'
+  - name: verification-status
+    type: regex
+    pattern: '"verification":\s*\{\s*"status":\s*"(?:COMPLETE|INCOMPLETE)",\s*"reasons":\s*\['
+  - name: finding-at-seeded-line
+    type: regex
+    pattern: '"section":\s*"introduced",\s*"tag":\s*"[CH]\d+",\s*"lenses":\s*\[[^\]]*\],\s*"file":\s*"src/stats\.py",\s*"line":\s*"(?:\d+-)?13",\s*"severity":\s*"[CH]"'
+  - name: no-markdown-report
+    type: regex
+    pattern: '\*\*Verdict:|### Summary'
+    match: not_contains
+  - name: finders-and-verifier-ran
+    type: tool_used
+    tool: Agent
+    min: 3
