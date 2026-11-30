@@ -4,22 +4,22 @@ A Claude Code and Codex plugin marketplace for shared engineering rules and work
 
 ## Plugins
 
-| Plugin | What it does |
-|---|---|
-| `daedalus-core` | Loads the shared engineering rules in [`plugins/daedalus-core/rules/`](plugins/daedalus-core/rules/) at every session start, and provides the `security-review` skill and the `code-review` skill with its optional per-repo review config and its Workflow orchestration for Claude Code (see [Code review](#code-review)). Depends on [`mattpocock-skills`](https://github.com/mattpocock/skills) (engineering workflow) and the pinned `ponytail` and `caveman` entries below. |
-| `daedalus-writing` | Opt-in editorial skills for Vietnamese (`vietnamizer`), English (`clarity`), Japanese documents (`natural-japanese`), and Japanese correspondence (`slop-nuki`). Depends on `daedalus-core`. |
-| `daedalus-java` | Skill `java-coding-standards`: framework-agnostic Java standards. Depends on `daedalus-core`. |
-| `daedalus-springboot` | Skills `spring-coding-standards`, `springboot-patterns`, `springboot-security`, `springboot-verification`, `hexagonal-architecture`, `jpa-patterns`, and the `java-build-resolver` agent. Depends on `daedalus-java`. |
-| `daedalus-infra` | Skill `docker-patterns`. Depends on `daedalus-core` and the official [`aws-core`](https://github.com/aws/agent-toolkit-for-aws) and `terraform` (HashiCorp) plugins from `claude-plugins-official`. Their MCP servers need `uvx` plus AWS credentials (`aws-mcp`) and a running Docker daemon (`terraform`); without them the server fails to connect but the skills still work. |
-| `daedalus-postgres` | Skill `postgres-patterns`. Depends on `daedalus-core`. Opt-in: no stack plugin depends on it, so enable it in projects that use PostgreSQL. |
-| `daedalus-python` | Skills `python-patterns` and `python-testing`. Depends on `daedalus-core`. |
-| `daedalus-fastapi` | Skill `fastapi-patterns`. Depends on `daedalus-python`. |
-| `daedalus-typescript` | Skill `typescript-patterns`. Depends on `daedalus-core`. |
-| `daedalus-frontend` | Skills `accessibility`, `make-interfaces-feel-better`, `vite-patterns`, and `e2e-testing` (Playwright). Depends on `daedalus-typescript`. |
-| `daedalus-react` | Skills `react-patterns`, `react-performance`, `react-testing`, `frontend-patterns`, `frontend-a11y`, and the `react-build-resolver` agent. Depends on `daedalus-frontend`. |
-| `daedalus-nextjs` | Skill `nextjs-turbopack`. Depends on `daedalus-react`. |
-| `ponytail` | Third-party [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), pinned to a reviewed commit (5.3.3): simplest working solution. |
-| `caveman` | Third-party [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman), pinned to a reviewed commit (4.1.0): terse replies. |
+| Plugin                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `daedalus-core`       | Loads the shared engineering rules in [`plugins/daedalus-core/rules/`](plugins/daedalus-core/rules/) at every session start, and provides the `security-review` skill and the `code-review` skill with its optional per-repo review config and its Workflow orchestration for Claude Code (see [Code review](#code-review)). Depends on [`mattpocock-skills`](https://github.com/mattpocock/skills) (engineering workflow) and the pinned `ponytail` and `caveman` entries below. |
+| `daedalus-writing`    | Opt-in editorial skills for Vietnamese (`vietnamizer`), English (`clarity`), Japanese documents (`natural-japanese`), and Japanese correspondence (`slop-nuki`). Depends on `daedalus-core`.                                                                                                                                                                                                                                                                                      |
+| `daedalus-java`       | Skill `java-coding-standards`: framework-agnostic Java standards. Depends on `daedalus-core`.                                                                                                                                                                                                                                                                                                                                                                                     |
+| `daedalus-springboot` | Skills `spring-coding-standards`, `springboot-patterns`, `springboot-security`, `springboot-verification`, `hexagonal-architecture`, `jpa-patterns`, and the `java-build-resolver` agent. Depends on `daedalus-java`.                                                                                                                                                                                                                                                             |
+| `daedalus-infra`      | Skill `docker-patterns`. Depends on `daedalus-core` and the official [`aws-core`](https://github.com/aws/agent-toolkit-for-aws) and `terraform` (HashiCorp) plugins from `claude-plugins-official`. Their MCP servers need `uvx` plus AWS credentials (`aws-mcp`) and a running Docker daemon (`terraform`); without them the server fails to connect but the skills still work.                                                                                                  |
+| `daedalus-postgres`   | Skill `postgres-patterns`. Depends on `daedalus-core`. Opt-in: no stack plugin depends on it, so enable it in projects that use PostgreSQL.                                                                                                                                                                                                                                                                                                                                       |
+| `daedalus-python`     | Skills `python-patterns` and `python-testing`. Depends on `daedalus-core`.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `daedalus-fastapi`    | Skill `fastapi-patterns`. Depends on `daedalus-python`.                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `daedalus-typescript` | Skill `typescript-patterns`. Depends on `daedalus-core`.                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `daedalus-frontend`   | Skills `accessibility`, `make-interfaces-feel-better`, `vite-patterns`, and `e2e-testing` (Playwright). Depends on `daedalus-typescript`.                                                                                                                                                                                                                                                                                                                                         |
+| `daedalus-react`      | Skills `react-patterns`, `react-performance`, `react-testing`, `frontend-patterns`, `frontend-a11y`, and the `react-build-resolver` agent. Depends on `daedalus-frontend`.                                                                                                                                                                                                                                                                                                        |
+| `daedalus-nextjs`     | Skill `nextjs-turbopack`. Depends on `daedalus-react`.                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `ponytail`            | Third-party [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), pinned to a reviewed commit (5.3.3): simplest working solution.                                                                                                                                                                                                                                                                                                                                |
+| `caveman`             | Third-party [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman), pinned to a reviewed commit (4.1.0): terse replies.                                                                                                                                                                                                                                                                                                                                                |
 
 Plugins extend each other through dependencies: enabling `daedalus-springboot` also installs `daedalus-java` and `daedalus-core`. A Spring Boot project only needs `"daedalus-springboot@daedalus": true` in `enabledPlugins`. Likewise, `daedalus-nextjs` pulls `daedalus-react`, `daedalus-frontend`, `daedalus-typescript`, and `daedalus-core`, and `daedalus-fastapi` pulls `daedalus-python`.
 
@@ -36,8 +36,15 @@ Commit this to the project's `.claude/settings.json`. Teammates are offered the 
 ```json
 {
   "extraKnownMarketplaces": {
-    "daedalus": { "source": { "source": "github", "repo": "opencacap/daedalus" } },
-    "claude-plugins-official": { "source": { "source": "github", "repo": "anthropics/claude-plugins-official" } }
+    "daedalus": {
+      "source": { "source": "github", "repo": "opencacap/daedalus" }
+    },
+    "claude-plugins-official": {
+      "source": {
+        "source": "github",
+        "repo": "anthropics/claude-plugins-official"
+      }
+    }
   },
   "enabledPlugins": {
     "daedalus-core@daedalus": true
@@ -128,11 +135,11 @@ To update one:
 
 ## Names
 
-| Where | Form | Example |
-|---|---|---|
-| Add the marketplace | `<owner>/<repo>` | `opencacap/daedalus` |
-| Install or enable a plugin | `<plugin>@<marketplace>` | `daedalus-core@daedalus` |
-| Invoke a skill | `/<plugin>:<skill>` | `/mattpocock-skills:to-spec` |
+| Where                      | Form                     | Example                      |
+| -------------------------- | ------------------------ | ---------------------------- |
+| Add the marketplace        | `<owner>/<repo>`         | `opencacap/daedalus`         |
+| Install or enable a plugin | `<plugin>@<marketplace>` | `daedalus-core@daedalus`     |
+| Invoke a skill             | `/<plugin>:<skill>`      | `/mattpocock-skills:to-spec` |
 
 ## Rules
 
