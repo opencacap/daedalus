@@ -54,6 +54,14 @@ class IncompleteRoundTest(FailureCase):
                 self.assertIsNone(result.payload["block"])
                 self.assertEqual(record["cost"], sum(entry["cost"] for entry in replay))
 
+    def test_a_long_reason_from_the_model_is_cut(self):
+        stopped = {"version": 1, "status": "stopped", "reason": "Review stopped: " + "too long " * 200}
+
+        reason, = self.later(replay=[recorded(stopped)]).gate["reasons"]
+
+        self.assertEqual(len(reason), 300)
+        self.assertTrue(reason.startswith("Review stopped: too long") and reason.endswith("…"), reason)
+
     def test_a_review_that_ends_over_budget_is_incomplete_although_it_returned_a_report(self):
         result = self.later(replay=[recorded(core_report(finding(severity="L")), cost=15.5)])
 

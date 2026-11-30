@@ -9,17 +9,33 @@ a JSON schema for the reply, or None when the step's reply is a `daedalus-core:c
 import datetime
 import json
 import re
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .gitio import Stop
 
 ERROR_KINDS = ("budget", "usage-limit", "overload", "refused", "failed")
-# The spec's allowlist. Core's other scope commands (rev-parse, merge-base, status, ls-files) are in
-# Claude Code's built-in read-only set, which runs in every permission mode.
-REVIEW_TOOLS = ("Bash(git diff *)", "Bash(git log *)", "Bash(git show *)")
+# The spec's allowlist, plus `git rev-parse`: Claude Code's built-in read-only set runs core's other scope
+# commands (merge-base, status, ls-files, branch --show-current) in every permission mode, but it refuses
+# `git rev-parse --verify --quiet "<base>^{commit}"`, with which core resolves the base.
+REVIEW_COMMANDS = ("diff", "log", "show")
+REVIEW_TOOLS = (*(f"Bash(git {command} *)" for command in REVIEW_COMMANDS), "Bash(git rev-parse *)")
+# A deny rule wins over every allow rule, the user's own included. Denied: an option before the subcommand
+# (`git -c diff.external=<program> diff` runs a program), `git config`, and the options of the allowed
+# commands that write a file (--output), read outside the repository (--no-index), or run a configured
+# program (--ext-diff, --textconv), each cut to the shortest abbreviation git accepts.
+DENIED_OPTIONS = ("--ou", "--no-inde", "--ext", "--textc")
+DENIED_TOOLS = ("Bash(git -*)", "Bash(git config *)") + tuple(
+    f"Bash(git {command} *{option}*)" for command in REVIEW_COMMANDS for option in DENIED_OPTIONS
+)
+# The checkout is the PR head, so nothing in it may configure the session: no project or local settings,
+# no hook of theirs, and no MCP server from .mcp.json.
+ISOLATION = ("--setting-sources", "user", "--strict-mcp-config")
 TIMEOUT_SECONDS = 3600  # provisional: one model step
 WORKFLOW_STOP = "the code-review workflow cannot run here"
+BUDGET_STOP = "Budget limit reached"
 CORE_VERSION = (0, 8, 0)  # the first daedalus-core with --json, --diff, --recheck, and --no-checks
 USAGE_LIMIT = re.compile(r"hit your [\w ]*limit(?: · resets ([^\n]+))?")
 
@@ -67,7 +83,7 @@ def reset_time(events, text):
     return said[1].strip() if said and said[1] else None
 
 
-def read_stream(stdout, status, schema, workflow):
+def read_stream(stdout, status, schema, workflow, stderr=""):
     """Turn the stream-json output of one `claude -p` call into a runner result."""
     events = []
     for line in stdout.splitlines():
@@ -84,11 +100,12 @@ def read_stream(stdout, status, schema, workflow):
     last = results[-1]
     cost = last.get("total_cost_usd") or 0.0
     text = last.get("result") if isinstance(last.get("result"), str) else "; ".join(last.get("errors") or [])
-    denied = last.get("permission_denials") or []
-    denials = [
-        f"{item.get('tool_name')}({(item.get('tool_input') or {}).get('command', '')})".replace("()", "")
-        for item in denied
-    ]
+    denied = [item for event in results for item in event.get("permission_denials") or []]
+    denials = []
+    for item in denied:
+        asked = item.get("tool_input") or {}
+        asked = asked.get("command") or asked.get("file_path")
+        denials.append(f"{item.get('tool_name')}({asked})" if asked else str(item.get("tool_name")))
 
     def failed(kind, detail=None):
         return result(None, cost, kind, detail, denials)
@@ -96,7 +113,9 @@ def read_stream(stdout, status, schema, workflow):
     for event in events:
         for error in event.get("plugin_errors") or []:
             return failed("failed", f"plugin {error.get('plugin')} did not load: {error.get('message')}")
-    if last.get("subtype") == "error_max_budget_usd" or last.get("terminal_reason") == "budget_exhausted":
+    # When the cap stops a Workflow's agents, the run ends with a `success` result and only stderr says why.
+    if (last.get("subtype") == "error_max_budget_usd" or last.get("terminal_reason") == "budget_exhausted"
+            or BUDGET_STOP in stderr):
         return failed("budget", text)
     rejected = any(
         event.get("type") == "rate_limit_event" and (event.get("rate_limit_info") or {}).get("status") == "rejected"
@@ -124,33 +143,59 @@ def read_stream(stdout, status, schema, workflow):
     return result(reply, cost, None, None, denials)
 
 
+def without_dependencies(plugin_dir, into):
+    """Copy a plugin into `into` without its `dependencies`, and return the copy.
+
+    Claude Code does not load a plugin whose dependencies are not installed, which is the case in a CI
+    job. The review needs only the plugin's own files, so it runs from this copy, as core's evals do.
+    """
+    manifest = json.loads((Path(plugin_dir) / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    copy = Path(into) / str(manifest.get("name") or Path(plugin_dir).name)
+    shutil.copytree(plugin_dir, copy, ignore=shutil.ignore_patterns("evals", "driver", "__pycache__"))
+    manifest.pop("dependencies", None)
+    (copy / ".claude-plugin/plugin.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return copy
+
+
 def claude_runner(repo, plugin_dirs, add_dirs, claude="claude"):
     """Return the runner that calls `claude -p` in `repo`, under the caller's own Claude Code login.
 
-    A review loads the plugins in `plugin_dirs` and may read the directories in `add_dirs`. A judge or a
-    classifier gets no tool at all. `--bare` is never used: it would ignore an OAuth login.
+    A review runs in the checkout, loads the plugins in `plugin_dirs`, and may read the directories in
+    `add_dirs` and the plugins' own files. A judge or a classifier gets no tool at all and runs in an
+    empty directory. `--bare` is never used: it would ignore an OAuth login.
     """
 
-    def run(step, model, budget, schema, prompt, workflow=False):
+    copies = tempfile.TemporaryDirectory(prefix="daedalus-land-")  # removed when the runner goes away
+    plugin_dirs = [without_dependencies(path, copies.name) for path in plugin_dirs]
+
+    def run(step, model, budget, schema, prompt, workflow=False, copies=copies):
         args = [claude, "-p", prompt, "--model", model, "--max-budget-usd", f"{budget:.2f}",
-                "--permission-mode", "dontAsk", "--output-format", "stream-json", "--verbose"]
+                "--permission-mode", "dontAsk", "--output-format", "stream-json", "--verbose", *ISOLATION]
         if schema:
             args += ["--json-schema", json.dumps(schema)]
         if step == "review":
             for path in plugin_dirs:
                 args += ["--plugin-dir", str(path)]
-            for path in add_dirs:
-                args += ["--add-dir", str(path)]
+            # The review's reference files are in the core plugin, outside the checkout.
+            args += ["--add-dir", *map(str, [*add_dirs, plugin_dirs[0]])]
             args += ["--allowedTools", *REVIEW_TOOLS, *(["Workflow"] if workflow else [])]
+            args += ["--disallowedTools", *DENIED_TOOLS]
         else:
             args += ["--tools", ""]
         try:
-            done = subprocess.run(args, cwd=repo, capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+            with tempfile.TemporaryDirectory() as empty:
+                done = subprocess.run(args, cwd=repo if step == "review" else empty, capture_output=True, text=True,
+                                      timeout=TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             return result(error="failed", detail=f"claude timed out after {TIMEOUT_SECONDS} seconds")
         except OSError as error:
             raise Stop(f"cannot run {claude}: {error}")
-        return read_stream(done.stdout, done.returncode, schema, workflow)
+        # The review cites core's rule files by path. The copy's path changes with every run, so it is cut
+        # down to the plugin's name, which lets a later round match the same rule.
+        stdout = done.stdout
+        for prefix in {str(Path(copies.name).resolve()), copies.name}:
+            stdout = stdout.replace(prefix + "/", "")
+        return read_stream(stdout, done.returncode, schema, workflow, done.stderr)
 
     return run
 

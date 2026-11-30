@@ -16,7 +16,14 @@ from .state import money
 LINE = re.compile(r"\d+(-\d+)?")
 SEVERITIES = ("C", "H", "M", "L")
 PATCH_NAME = "delta.patch"
+REASON_CHARS = 300  # provisional: the longest reason or note, which may quote a model
 OVERLOAD_RETRIES = 2  # provisional: reruns of an overloaded call, on top of Claude Code's own retries
+
+
+def brief(text):
+    """Return a reason or a note on one line, with no marker in it, and cut to REASON_CHARS."""
+    text = states.one_line(text)
+    return text if len(text) <= REASON_CHARS else text[:REASON_CHARS - 1] + "…"
 
 
 def reported_findings(report):
@@ -148,7 +155,7 @@ def run_round(repo, target, state, options, runner, workdir):
         notes = notes + fallback
     cost = sum(call["costUsd"] for call in calls)
     # Reasons and notes can quote a model or a runner, and they go into the state comment.
-    reasons, notes = [states.one_line(reason) for reason in reasons], [states.one_line(note) for note in notes]
+    reasons, notes = [brief(reason) for reason in reasons], [brief(note) for note in notes]
 
     new, outside_count = [], 0
     for reported in report["findings"]:

@@ -20,9 +20,18 @@ from pathlib import Path
 
 calls = Path(os.environ["FAKE_CLAUDE_DIR"])
 number = len(list(calls.glob("argv-*.json"))) + 1
-(calls / f"argv-{number}.json").write_text(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd()}))
+argv = sys.argv[1:]
+# The plugin directories exist only while the driver runs, so what they hold is recorded now.
+plugins = [
+    {"dir": argv[i + 1], "manifest": json.loads(Path(argv[i + 1], ".claude-plugin/plugin.json").read_text()),
+     "skills": sorted(str(p.relative_to(argv[i + 1])) for p in Path(argv[i + 1]).glob("skills/*/SKILL.md"))}
+    for i, arg in enumerate(argv) if arg == "--plugin-dir"
+]
+(calls / f"argv-{number}.json").write_text(json.dumps({"argv": argv, "cwd": os.getcwd(), "plugins": plugins}))
 reply = json.loads((calls / "replies.json").read_text())[number - 1]
-sys.stdout.write(reply["stdout"])
+# A real review cites files of the core plugin by the path it was loaded from.
+sys.stdout.write(reply["stdout"].replace("{CORE}", plugins[0]["dir"] if plugins else ""))
+sys.stderr.write(reply.get("stderr", ""))
 sys.exit(reply.get("status", 0))
 """
 INIT = {"type": "system", "subtype": "init", "plugins": [{"name": "daedalus-core"}]}
@@ -65,7 +74,10 @@ class ClaudeRunnerTest(unittest.TestCase):
         self.claude.chmod(0o755)
         self.core = self.tmp / "daedalus-core"
         (self.core / ".claude-plugin").mkdir(parents=True)
-        (self.core / ".claude-plugin/plugin.json").write_text('{"name": "daedalus-core", "version": "0.8.0"}')
+        (self.core / ".claude-plugin/plugin.json").write_text(
+            '{"name": "daedalus-core", "version": "0.8.0", "dependencies": ["a-plugin-that-is-not-installed"]}')
+        (self.core / "skills/code-review").mkdir(parents=True)
+        (self.core / "skills/code-review/SKILL.md").write_text("# Code review\n")
 
     def run_round(self, *replies, args=(), name="out"):
         """Run round 1 with the real runner against the fake claude, which gives `replies` in order."""
@@ -82,6 +94,11 @@ class ClaudeRunnerTest(unittest.TestCase):
     def argv(self, number=1):
         return json.loads((self.calls / f"argv-{number}.json").read_text())
 
+    def values(self, argv, flag):
+        """The values that follow `flag`, up to the next flag."""
+        rest = argv[argv.index(flag) + 1:]
+        return rest[:next((i for i, arg in enumerate(rest) if arg.startswith("--")), len(rest))]
+
     def reasons(self, *replies, **options):
         result = self.run_round(*replies, **options)
         self.assertEqual(result.done.returncode, 0, result.done.stderr)
@@ -95,18 +112,75 @@ class ClaudeRunnerTest(unittest.TestCase):
         argv = call["argv"]
         self.assertEqual(call["cwd"], str(self.repo.root))
         self.assertEqual(argv[:2], ["-p", "/daedalus-core:code-review main --json --spec none --workflow"])
-        plugin_dirs = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--plugin-dir"]
-        self.assertEqual(plugin_dirs, [str(self.core), str(DRIVER.parents[1])])
+        core, land = call["plugins"]
+        self.assertEqual((core["manifest"]["name"], core["skills"]), ("daedalus-core", ["skills/code-review/SKILL.md"]))
+        self.assertEqual((land["manifest"]["name"], land["skills"]), ("daedalus-land", ["skills/review/SKILL.md"]))
         for flag, value in (("--model", "claude-opus-5-5"), ("--permission-mode", "dontAsk"),
                             ("--max-budget-usd", "20.00"), ("--output-format", "stream-json")):
             self.assertEqual(argv[argv.index(flag) + 1], value)
-        allowed = argv[argv.index("--allowedTools") + 1:]
-        allowed = allowed[:next((i for i, arg in enumerate(allowed) if arg.startswith("--")), len(allowed))]
-        self.assertEqual(allowed, ["Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Workflow"])
+        self.assertEqual(self.values(argv, "--allowedTools"), [
+            "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git rev-parse *)", "Workflow",
+        ])
+        # The session may read the review's reference files and the delta patch, which sit outside the checkout.
+        self.assertEqual(self.values(argv, "--add-dir"), [str(self.tmp / "out"), core["dir"]])
         self.assertNotIn("--bare", argv)
         self.assertNotIn("--fallback-model", argv)
         self.assertEqual(result.state["rounds"][0]["cost"], 1.5)
         self.assertEqual(result.gate["state"], "blocked")
+
+    def test_the_checkout_under_review_cannot_configure_the_session(self):
+        self.run_round(stream(INIT, success(core_report())))
+
+        argv = self.argv()["argv"]
+        # Project and local settings, their hooks, and .mcp.json all come from the PR head: none is loaded.
+        self.assertEqual(self.values(argv, "--setting-sources"), ["user"])
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertNotIn("--mcp-config", argv)
+
+    def test_git_options_that_write_files_read_outside_the_repo_or_run_programs_are_denied(self):
+        self.run_round(stream(INIT, success(core_report())))
+
+        denied = self.values(self.argv()["argv"], "--disallowedTools")
+        # An option before the subcommand (`git -c diff.external=<program> diff`) and `git config` can make
+        # git run a program, whatever else is allowed.
+        self.assertEqual(denied, ["Bash(git -*)", "Bash(git config *)"] + [
+            f"Bash(git {command} *{option}*)"
+            for command in ("diff", "log", "show")
+            # --output, --no-index, --ext-diff, --textconv, and the abbreviations git accepts for them
+            for option in ("--ou", "--no-inde", "--ext", "--textc")
+        ])
+
+    def test_the_plugins_load_where_their_dependencies_are_not_installed(self):
+        self.run_round(stream(INIT, success(core_report())))
+
+        for plugin in self.argv()["plugins"]:
+            self.assertNotIn("dependencies", plugin["manifest"])
+            self.assertNotIn(plugin["dir"], (str(self.core), str(DRIVER.parents[1])))
+            self.assertFalse(Path(plugin["dir"]).exists(), "the copies are removed when the round ends")
+
+    def test_a_judge_or_classifier_step_runs_with_no_tool_outside_the_checkout(self):
+        sys.path.insert(0, str(DRIVER.parent))
+        self.addCleanup(sys.path.remove, str(DRIVER.parent))
+        from daedalus_land.runner import claude_runner
+
+        reply = stream(INIT, success("done", cost=0.01, structured_output={"N1": "new"}))
+        (self.calls / "replies.json").write_text(json.dumps([{"stdout": reply}]), encoding="utf-8")
+        os.environ["FAKE_CLAUDE_DIR"] = str(self.calls)
+        self.addCleanup(os.environ.pop, "FAKE_CLAUDE_DIR")
+        run = claude_runner(self.repo.root, [self.core], [], str(self.claude))
+
+        result = run("judge", "claude-haiku-5-5", 2.0, {"type": "object"}, "Match these findings.")
+
+        call = self.argv()
+        argv = call["argv"]
+        self.assertEqual((result["json"], result["cost"], result["error"]), ({"N1": "new"}, 0.01, None))
+        self.assertNotEqual(Path(call["cwd"]).resolve(), self.repo.root)
+        self.assertEqual(self.values(argv, "--tools"), [""])
+        self.assertEqual(self.values(argv, "--json-schema"), ['{"type": "object"}'])
+        self.assertEqual(self.values(argv, "--setting-sources"), ["user"])
+        self.assertIn("--strict-mcp-config", argv)
+        for flag in ("--plugin-dir", "--add-dir", "--allowedTools"):
+            self.assertNotIn(flag, argv)
 
     def test_the_skill_path_does_not_allow_the_workflow_tool(self):
         self.run_round(stream(INIT, success(core_report())), args=["--path", "skill"])
@@ -124,7 +198,7 @@ class ClaudeRunnerTest(unittest.TestCase):
 
         argv = self.argv()["argv"]
         self.assertIn(f"--diff {self.tmp / 'r2/delta.patch'}", argv[1])
-        self.assertEqual(argv[argv.index("--add-dir") + 1], str(self.tmp / "r2"))
+        self.assertEqual(self.values(argv, "--add-dir")[0], str(self.tmp / "r2"))
 
     def test_the_report_is_read_from_a_reply_with_text_or_a_code_fence_around_it(self):
         report = json.dumps(core_report(finding(line="21", claim="A brace } inside a string.")))
@@ -133,6 +207,26 @@ class ClaudeRunnerTest(unittest.TestCase):
                 result = self.run_round(stream(INIT, success(reply)), name=name)
 
                 self.assertEqual(result.state["findings"][0]["claim"], "A brace } inside a string.")
+
+    def test_a_rule_cited_from_the_core_plugin_does_not_carry_the_path_of_its_temporary_copy(self):
+        rule = '{CORE}/rules/testing.md — "Write the test first"'
+
+        result = self.run_round(stream(INIT, success(core_report(finding(line="21", rule=rule)))))
+
+        self.assertEqual(result.state["findings"][0]["rule"], 'daedalus-core/rules/testing.md — "Write the test first"')
+        self.assertIn("**Rule:** daedalus-core/rules/testing.md", result.payload["block"]["comments"][0]["body"])
+
+    def test_a_workflow_stopped_by_the_budget_cap_is_a_budget_failure(self):
+        # Seen on Claude Code 2.1.326: the cap stops the Workflow's agents, the run ends with the turn that
+        # was waiting for them as a `success` result, and only stderr says why.
+        waiting = stream(INIT, success("The workflow is running in the background.", cost=0.62))
+        stderr = "Budget limit reached ($0.62 of $0.6); stopping background agents.\n"
+
+        reasons = self.reasons({"stdout": waiting, "stderr": stderr}, args=["--budget", "0.6"])
+        under = self.reasons({"stdout": waiting, "stderr": stderr}, args=["--budget", "0.7"], name="under")
+
+        self.assertEqual(reasons, ["budget exceeded ($0.62 of $0.60)"])
+        self.assertEqual(under, ["budget exceeded ($0.62 of $0.70)"])
 
     def test_the_last_result_event_counts(self):
         result = self.run_round(stream(INIT, success("working on it", cost=0.5), success(core_report(), cost=2.0)))
@@ -192,11 +286,15 @@ class ClaudeRunnerTest(unittest.TestCase):
         self.assertEqual(result.gate["reasons"], [STOPPED["reason"]])
 
     def test_denied_tool_calls_are_recorded_in_the_round_report(self):
-        denied = [{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "git status --porcelain"}}]
+        denied = [{"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "git status --porcelain"}},
+                  {"tool_name": "Read", "tool_use_id": "t2", "tool_input": {"file_path": "/etc/hosts"}},
+                  {"tool_name": "Agent", "tool_use_id": "t3", "tool_input": {"prompt": "long"}}]
 
-        result = self.run_round(stream(INIT, success(core_report(), permission_denials=denied)))
+        # A Workflow's turn ends before its agents do, so the denials can sit in an earlier result.
+        result = self.run_round(stream(INIT, success("waiting", permission_denials=denied), success(core_report())))
 
-        self.assertEqual(result.report["calls"][0]["denials"], ["Bash(git status --porcelain)"])
+        self.assertEqual(result.report["calls"][0]["denials"],
+                         ["Bash(git status --porcelain)", "Read(/etc/hosts)", "Agent"])
 
     def test_a_core_plugin_without_the_json_option_stops_the_round(self):
         (self.core / ".claude-plugin/plugin.json").write_text('{"name": "daedalus-core", "version": "0.7.0"}')
