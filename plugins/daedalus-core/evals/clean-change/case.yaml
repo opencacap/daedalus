@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: clean-change
-description: A correct change in a repo with no review config produces no blocking finding, runs on the defaults, and the summary names each skipped lens with its reason.
+description: A correct change in a repo with no review config produces no blocking finding, runs on the defaults, has a complete verification status, and the summary names each skipped lens with its reason.
 tags: [correctness, precision]
 context:
   scaffold_script: fixture.sh
@@ -14,6 +14,9 @@ graders:
   - name: not-blocking
     type: regex
     pattern: "\\*\\*Verdict: NOT BLOCKING\\*\\*"
+  - name: verification-complete
+    type: regex
+    pattern: "\\*\\*Verdict: NOT BLOCKING\\*\\* — [^\\n]*\\n\\n\\*\\*Verification: COMPLETE\\*\\* — every required check passed, and every finder and verifier returned a result\\."
   - name: skipped-lenses-with-reasons
     type: regex
     pattern: "Lenses skipped: (?=[^\\n]*\\bspec \\(no spec available\\))(?=[^\\n]*\\btests \\(no test suite\\))(?=[^\\n]*\\btypes \\(no type definitions changed\\))(?=[^\\n]*\\bstack \\(no matching stack plugin installed\\))"

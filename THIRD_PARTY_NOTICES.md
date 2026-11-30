@@ -25,6 +25,7 @@ Parts of this repository are adapted from the projects below. Each is distribute
 | `plugins/daedalus-writing/skills/slop-nuki/` | [chezou/slop-nuki](https://github.com/chezou/slop-nuki/tree/1bdf627b5991f4f806069619c9bde407960feac7) | Copyright (c) 2026 Aki Ariga |
 | `plugins/daedalus-frontend/skills/{frontend-design,webapp-testing}/`, `plugins/daedalus-writing/skills/internal-comms/` | [anthropics/skills](https://github.com/anthropics/skills/tree/e4bb5d960d87126ff3b3a8af1a104b7db67560ba), corresponding skill directories, Apache-2.0 (scope/path guidance added; browser helper cleanup adapted) | Anthropic |
 | `plugins/daedalus-impeccable/` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable/tree/89dd7ea1627fa5a68fc528212293fa9e46ee8972), `plugin/`, Apache-2.0 (Daedalus naming, portable invocation/agent guidance, hook matcher, chat-only live Apply) | Paul Bakaus and contributors |
+| `plugins/daedalus-land/driver/daedalus_land/rulings.py`, function `sanitize` | [anthropics/claude-code-action](https://github.com/anthropics/claude-code-action/tree/v1.0.290), `src/github/utils/sanitizer.ts`, `sanitizeContent` and the steps it calls (regular expressions ported from TypeScript to Python; an over-long numeric entity is dropped) | Copyright (c) 2025 Anthropic, PBC |
 
 The writing skills include their upstream licenses. `slop-nuki` adapts [stop-slop](https://github.com/hardikpandya/stop-slop) (MIT, Copyright (c) 2025 Hardik Pandya).
 

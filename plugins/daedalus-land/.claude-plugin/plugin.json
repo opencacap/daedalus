@@ -1,0 +1,12 @@
+{
+  "name": "daedalus-land",
+  "version": "0.3.1",
+  "description": "PR review on top of code review: review rounds that follow a pull request or merge request, finding ids that last across rounds, rulings and disputes read from replies, and one gate.",
+  "author": {
+    "name": "opencacap"
+  },
+  "homepage": "https://github.com/opencacap/daedalus",
+  "repository": "https://github.com/opencacap/daedalus",
+  "license": "MIT",
+  "dependencies": ["daedalus-core"]
+}

@@ -19,6 +19,7 @@ A Claude Code and Codex plugin marketplace for shared engineering rules and work
 | `daedalus-react`      | Skills `react-patterns`, `react-performance`, `react-testing`, `frontend-patterns`, `frontend-a11y`, and the `react-build-resolver` agent. Depends on `daedalus-frontend`.                                                                                                                                                                                                                                                                                                        |
 | `daedalus-nextjs`     | Skill `nextjs-turbopack`. Depends on `daedalus-react`.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `daedalus-impeccable` | Opt-in Impeccable 4.12.0: one `impeccable` skill with 24 design commands, agents, and detector hooks. Depends on `daedalus-core`; no stack plugin installs it automatically. See [its integration guide](plugins/daedalus-impeccable/README.md).                                                                                                                                                                                                                                  |
+| `daedalus-land`        | PR review on top of `code-review`, in rounds: skill `review` and a Python driver. Round 1 reviews the whole PR, later rounds review only what changed, posted findings keep an `F<n>` id, replies give rulings and disputes, and one gate says `pass`, `blocked`, or `incomplete`. This version posts to GitHub and GitLab, or runs in dry run. Depends on `daedalus-core`. See [its README](plugins/daedalus-land/README.md).                                                   |
 | `ponytail`            | Third-party [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), pinned to a reviewed commit (5.3.3): simplest working solution.                                                                                                                                                                                                                                                                                                                                |
 | `caveman`             | Third-party [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman), pinned to a reviewed commit (4.1.0): terse replies.                                                                                                                                                                                                                                                                                                                                                |
 
@@ -90,17 +91,30 @@ If you installed `caveman@caveman` or `ponytail@ponytail` from their own marketp
 
 ## Code review
 
-`/daedalus-core:code-review` reviews a branch and reports; it never edits files, posts comments, or merges. Read-only sub-agents look for defects through separate lenses: correctness (two passes), security, error handling, standards, spec, tests, types, comments, and stack (the `*-patterns` and `*-coding-standards` skills of the installed `daedalus-*` stack plugins). A fresh sub-agent re-derives each finding from the code. The report ranks confirmed findings C/H/M/L, gives a blocking verdict, and lists the lenses that ran, the lenses that were skipped and why, and any gap in scope.
+`/daedalus-core:code-review` reviews a branch and reports; it never edits files, posts comments, or merges. Read-only sub-agents look for defects through separate lenses: correctness (two passes), security, error handling, standards, spec, tests, types, comments, and stack (the `*-patterns` and `*-coding-standards` skills of the installed `daedalus-*` stack plugins). A fresh sub-agent re-derives each finding from the code. The report ranks confirmed findings C/H/M/L, gives a blocking verdict and a separate verification status (incomplete when a check failed or did not run, or a finder or verifier returned no result), and lists the lenses that ran, the lenses that were skipped and why, and any gap in scope.
 
 ```text
-/daedalus-core:code-review                  # the merge-base with the default branch to HEAD
-/daedalus-core:code-review develop          # the merge-base with develop to HEAD
-/daedalus-core:code-review --uncommitted    # also staged, unstaged, and untracked changes
-/daedalus-core:code-review --spec #12       # the spec: a file path, an issue, or none
-/daedalus-core:code-review --workflow       # Claude Code: run the agents through the Workflow script
+/daedalus-core:code-review                         # the merge-base with the default branch to HEAD
+/daedalus-core:code-review develop                 # the merge-base with develop to HEAD
+/daedalus-core:code-review --uncommitted           # also staged, unstaged, and untracked changes
+/daedalus-core:code-review --spec #12              # the spec: a file path, an issue, or none
+/daedalus-core:code-review --workflow              # Claude Code: run the agents through the Workflow script
+/daedalus-core:code-review --json                  # reply with one JSON object
+/daedalus-core:code-review --diff delta.patch      # review this patch, not the whole branch diff
+/daedalus-core:code-review --recheck known.json    # also re-verify the known findings in this file
+/daedalus-core:code-review --no-checks             # skip the review config's check commands
 ```
 
 Without `--spec`, the review takes the spec from issue references in the commit messages, then from the review config, then from a file in `docs/`, `specs/`, `spec/`, or `.scratch/` named after the branch. If it finds none, it asks you.
+
+### Options for scripts
+
+Four options let a script or another tool drive the review. Each works the same with and without `--workflow`.
+
+- **`--json`**: the whole reply is one JSON object with the verdict, the verification status, the findings, and the rest of the report. A review that stops replies `{"version": 1, "status": "stopped", "reason": "Review stopped: ..."}`. The review never asks for a spec: where it would ask, it stops and says to pass `--spec`. See [the JSON format](plugins/daedalus-core/skills/code-review/references/json-report.md).
+- **`--diff <patch-file>`**: reviews this patch in place of the diff from the merge-base to HEAD. The patch's `+` and context lines must match HEAD. Only its `+` and `-` lines are the change, so a finding on any other code, a context line included, is pre-existing. The review config is still read at the merge-base. It cannot be combined with `--uncommitted`.
+- **`--recheck <findings-file>`**: re-verifies known findings beside the review, each with a fresh sub-agent. The file is a JSON array of findings with the fields of the JSON report's findings (`id`, `file`, `line`, `code`, `claim`, `rule`). An entry may carry a `dispute`, an argument against the finding, which the sub-agent checks against the code as an unverified claim. Each result is `fixed`, `open`, `refuted`, or `cannot tell`, with the current location, the current code, and a citation. The results are in the report's "Recheck" section, or in `recheck` with `--json`. When there are no changes to review, only the recheck runs.
+- **`--no-checks`**: skips the review config's check commands, for a caller that runs them elsewhere. The report says `Checks skipped by caller.`, which is neither a scope gap nor an incomplete verification.
 
 ### Review config
 

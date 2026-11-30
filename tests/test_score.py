@@ -35,6 +35,24 @@ def report(introduced=(), needs_human=(), pre_existing=(), lenses="correctness-a
     )
 
 
+def json_report(findings=(), lenses=("correctness-a", "correctness-b")):
+    """A `--json` report: `findings` are (tag, file, line, verdict) tuples in the introduced section."""
+    blocking = any(tag[0] in "CH" for tag, *_ in findings)
+    return json.dumps(
+        {
+            "version": 1,
+            "status": "reviewed",
+            "verdict": {"value": "BLOCKING" if blocking else "NOT BLOCKING", "reason": "reason."},
+            "findings": [
+                {"section": "introduced", "tag": tag, "severity": tag[0], "file": file, "line": line, "verdict": verdict}
+                for tag, file, line, verdict in findings
+            ],
+            "lenses": {"run": list(lenses), "skipped": []},
+        },
+        indent=2,
+    )
+
+
 class Results:
     """Builds an aggregate-result.json with one trace file per run."""
 
@@ -214,6 +232,36 @@ class ScoreTest(unittest.TestCase):
         output = score_json({"seeded-bug": SEEDED}, ("workflow", results.write()))
 
         self.assertEqual(output["workflow"]["compliance"], 0.5)
+
+    def test_a_json_report_is_scored_from_its_verdict_value_and_findings(self):
+        hit = json_report([("H1", "src/stats.py", "12-13", "CONFIRMED"), ("L1", "src/other.py", "3", "CONFIRMED")])
+        results = (
+            Results(self.root, "skill")
+            .case("json-review", {"report": hit}, {"report": json_report()})
+            .case("clean-change", {"report": json_report([("H1", "src/stats.py", "9", "CONFIRMED")])}, {"report": json_report()})
+        )
+
+        output = score_json({"json-review": SEEDED, "clean-change": {"clean": True}}, ("skill", results.write()))
+
+        self.assertEqual(output["skill"]["ch_recall"], 0.5)
+        self.assertEqual(output["skill"]["precision"], 0.3333)
+        self.assertEqual(output["skill"]["clean_fp_rate"], 0.5)
+
+    def test_compliance_of_a_json_report_reads_its_lenses_and_finding_verdicts(self):
+        lenses = ("correctness-a", "correctness-b", "security")
+        found = [("H1", "src/stats.py", "13", "CONFIRMED")]
+        results = Results(self.root, "skill").case(
+            "json-review",
+            {"report": json_report(found, lenses), "spawned": 4},
+            {"report": json_report(found, lenses[:2]), "spawned": 4},
+            {"report": json_report([("H1", "src/stats.py", "13", None)], lenses), "spawned": 4},
+            {"report": json_report(found, lenses), "spawned": 3},
+        )
+        labels = {"json-review": {**SEEDED, "lenses": list(lenses)}}
+
+        output = score_json(labels, ("skill", results.write()))
+
+        self.assertEqual(output["skill"]["compliance"], 0.25)
 
     def test_cost_and_wall_time_average_the_scored_reviews_only(self):
         results = (
