@@ -9,7 +9,7 @@
 - The PR's author and people with write access answer a finding in plain language. A round reads the replies: it records a ruling (`accept`, `defer`, `dismiss`), or it sends a finding that someone disputes back to a fresh verifier.
 - One gate says `pass`, `blocked`, or `incomplete` for the PR's head.
 
-**This version posts to GitHub and to GitLab, from a developer's machine or from CI.** A round reads the pull request or merge request and its new replies, posts its new findings, keeps its state in one comment on the PR, and sets a status check. `--dry-run` writes what the round would post to a directory instead. In [CI](#ci), a round runs in two jobs; the two example CI files have not run on a real forge yet.
+**This version posts to GitHub and to GitLab, from a developer's machine or from CI.** A round reads the pull request or merge request and its new replies, posts its new findings, keeps its state in one comment on the PR, and sets a status check. `--dry-run` writes what the round would post to a directory instead. In [CI](#ci), a round runs in three jobs; the two example CI files have not run on a real forge yet.
 
 ## Install
 
@@ -61,17 +61,19 @@ The first round has no state yet: name a state file that does not exist. For eve
 | `--replies-file <path>` | With `--state-file`: the new replies, as JSON in the shape the driver reads from a forge (`rulings.read`). For tests and evals. |
 | `--core-plugin-dir <dir>` | The `daedalus-core` plugin directory. The default is the one next to this plugin, in a checkout or in the plugin cache. `DAEDALUS_LAND_CORE_PLUGIN_DIR` sets it too. |
 | `--replay <file>` | Replay recorded runner results instead of calling `claude`. For tests and evals. |
+| `--step-timeout <seconds>` | Stop a model step after this long. The default is one hour. The round is then `incomplete` with `review failed: claude timed out after <seconds> seconds`. |
+| `--phase pending` | In CI: set the status check of the PR's head to `pending`, with the config's credential. No model runs, and no directory is read. |
 | `--phase review` | In CI: run the round, write it to `--dry-run <dir>`, post nothing, and set no status. The code review gets `--no-checks`. Needs the two options below. |
 | `--read-credential <env:NAME \| file:path>` | With `--phase review`: the read-only token to read the forge with. The config's credential is then never resolved. |
 | `--bot <login>` | With `--phase review`: the identity that posts. The read token is another identity, and the state is in the bot's comment. |
-| `--phase publish` | In CI: post the round in `--dry-run <dir>` with the config's credential, after the [checks](#the-dry-run-directory) on it. No model runs. |
+| `--phase publish` | In CI: post the round in `--dry-run <dir>` with the config's credential, after the [checks](#the-dry-run-directory) on it. No model runs. When the directory is missing or empty, the review job left no round: the PR's head gets `incomplete: review job produced no round`, and the exit status is 1. |
 
 Exit status, with the message after `land.py:` on stderr:
 
 | Status | Meaning |
 | --- | --- |
 | `0` | The round ran, and it was posted or its dry-run directory was written, whatever the gate says. |
-| `1` | The round ran and was not posted, or not in full: the state was edited by someone else, it changed during the round, it does not fit in a comment, a forge call failed partway, or the publish phase rejected the directory. |
+| `1` | The round ran and was not posted, or not in full: the state was edited by someone else, it changed during the round, it does not fit in a comment, a forge call failed partway, the publish phase rejected the directory, or the publish phase found no round. |
 | `2` | The round could not start: a usage error, a broken config, no credential, a checkout that is not the PR head, a changed forge identity, a forge that cannot be read, an unreadable state file, no common history with the target. |
 
 ### Watch a PR
@@ -220,18 +222,19 @@ In CI, a round runs by itself on each push and each reply, and a project needs t
 
 **Nothing in this section has run on a real forge.** The driver has both phases, and its tests run them against a fake GitHub server and a fake GitLab server. The example files themselves have no automated test: go through the [CI sandbox checklist](#ci-sandbox-checklist) first.
 
-### Two jobs
+### Three jobs
 
 The model never shares a job with a credential that can write to the forge.
 
 | Job | Holds | Does |
 | --- | --- | --- |
+| `pending` | The bot's write credential. No model credential, and no `claude`. | `--phase pending`: sets the `daedalus-land` status of the PR's head to `pending`. It checks out the PR's head to read the config from git, and it runs none of its code. |
 | `review` | A read-only forge token and the model credential. | `--phase review`: reads the PR and its state, runs the model on the PR's code with `--no-checks` (the code review runs none of the project's own commands), and keeps the [dry-run directory](#the-dry-run-directory) as an artifact. It can post nothing. |
-| `publish` | The bot's write credential. No model credential, and no `claude`. | `--phase publish`: checks the artifact as untrusted input, reads the state again, posts the round, and sets the `daedalus-land` status. It checks out the PR's head to read git, and it runs none of its code. |
+| `publish` | The bot's write credential. No model credential, and no `claude`. | `--phase publish`: checks the artifact as untrusted input, reads the state again, posts the round, and sets the `daedalus-land` status. It checks out the PR's head to read git, and it runs none of its code. It runs after a review job that failed or timed out too. |
 
-The read-only token is not the bot's, so the review job names both: `--read-credential` says which token reads, and `--bot` says whose state comment to read. The driver takes neither from the environment by itself, and the model session gets neither token. A directory that the publish job rejects is not posted and sets no status: the job fails, and the head stays without a passing check.
+The read-only token is not the bot's, so the review job names both: `--read-credential` says which token reads, and `--bot` says whose state comment to read. The driver takes neither from the environment by itself, and the model session gets neither token. A directory that the publish job rejects is not posted and sets no status: the job fails, and the head stays `pending`, which is not a passing check.
 
-Both jobs time out after 30 minutes. A round that is cut off has written nothing, and the next run does it again.
+**No head is left without an answer.** The review and publish jobs time out after 30 minutes. The review job passes `--step-timeout 1200`, so a model step that runs for 20 minutes is stopped by the driver, which then writes an `incomplete` round that the publish job posts. A review job that fails or is cut off anyway leaves no round: the publish job still runs, sets the head to `incomplete: review job produced no round`, and fails. The next run does the round again.
 
 ### GitHub Actions
 
@@ -242,7 +245,7 @@ Both jobs time out after 30 minutes. A round that is cut off has written nothing
    | Name | Kind | Value |
    | --- | --- | --- |
    | `ANTHROPIC_API_KEY` | Secret | The model credential. Only the review job reads it. |
-   | `DAEDALUS_LAND_GH_APP_KEY` | Secret | The App's private key, under the name the config gives. Only the publish job reads it. |
+   | `DAEDALUS_LAND_GH_APP_KEY` | Secret | The App's private key, under the name the config gives. Only the pending job and the publish job read it. |
    | `DAEDALUS_LAND_BOT` | Variable | The bot's login as GitHub shows it, such as `my-review-app[bot]`. Its own comments start no round, and it is the review job's `--bot`. |
    | `DAEDALUS_LAND_MENTION` | Variable | What a comment must contain to start a round, such as `@my-review-app`. Empty: no comment outside a finding's thread starts one. |
 
@@ -264,7 +267,7 @@ Both jobs time out after 30 minutes. A round that is cut off has written nothing
 ### GitLab CI
 
 1. Put the config with the bot's token on the default branch: see [GitLab setup](#gitlab-setup) (`forge.gitlab.credential`, `kind: token`, `token: env:DAEDALUS_LAND_GL_TOKEN`).
-2. Add the jobs of [`examples/gitlab-ci.yml`](examples/gitlab-ci.yml) to your `.gitlab-ci.yml`, with their two stages among your own, and set `DAEDALUS_REF` as above.
+2. Add the jobs of [`examples/gitlab-ci.yml`](examples/gitlab-ci.yml) to your `.gitlab-ci.yml`, with their three stages among your own, and set `DAEDALUS_REF` as above.
 3. Add the CI/CD variables, the three secrets masked, and none protected: a merge request pipeline on an unprotected branch gets no protected variable.
 
    | Name | Scope | Value |
@@ -272,12 +275,12 @@ Both jobs time out after 30 minutes. A round that is cut off has written nothing
    | `ANTHROPIC_API_KEY` | All environments | The model credential. |
    | `DAEDALUS_LAND_GL_READ_TOKEN` | All environments | A token with the `read_api` scope only: the review job's `--read-credential`. The job token cannot read what a round needs. |
    | `DAEDALUS_LAND_BOT` | All environments | The bot's username: the review job's `--bot`. |
-   | `DAEDALUS_LAND_GL_TOKEN` | The environment `daedalus-land` | The bot's token, with the `api` scope and the Developer role. Only the publish job declares that environment, so only it gets the token. |
+   | `DAEDALUS_LAND_GL_TOKEN` | The environment `daedalus-land` | The bot's token, with the `api` scope and the Developer role. Only the pending job and the publish job declare that environment, so only they get the token. |
 
 A round runs on each push to a merge request, and when someone presses "Run pipeline" on the merge request. A draft and a merge request from a fork get none.
 
 - **A ruling waits for the next pipeline.** GitLab starts no pipeline for a comment. A ruling or a dispute in a reply takes effect at the next push or the next manual run, and the gate summary says so. Marking a draft ready starts no pipeline either: press "Run pipeline".
-- One job runs on a merge request at a time (`resource_group`). The group holds jobs, not pipelines: the review job of a second pipeline can run between the two jobs of the first. Its publish job then finds a changed state, posts nothing, and the round is `incomplete`. Run the pipeline again.
+- One job runs on a merge request at a time (`resource_group`). The group holds jobs, not pipelines: a job of a second pipeline can run between two jobs of the first. Its publish job then finds a changed state, posts nothing, and the round is `incomplete`. Run the pipeline again.
 - The runner must let `bubblewrap` create a user namespace, or the review cannot start and every round is `incomplete`. A Docker executor often does not.
 - Everyone who can push a branch can change the CI file and declare the environment. On a tier that has protected environments, protect `daedalus-land`.
 
@@ -310,9 +313,9 @@ The hosted CI files have no automated test. Run each on one sandbox PR or MR bef
 
 GitHub Actions:
 
-- [ ] A PR opened ready for review runs `review`, then `publish`: one review, the state comment, and the `daedalus-land` status on the head.
+- [ ] A PR opened ready for review runs `pending`, `review`, then `publish`: the `daedalus-land` status is `pending` first, and then one review, the state comment, and the final status on the head.
 - [ ] The log of `review` lists the token's permissions as `contents: read` and `pull-requests: read`, and its steps receive no write credential.
-- [ ] `publish` installs no `claude`, receives no model credential, and posts.
+- [ ] `pending` and `publish` install no `claude`, receive no model credential, and write.
 - [ ] The read-only token reads all that the review phase needs: the state comment, the review comments, the last editor of the state comment, and the permission of a reply's author.
 - [ ] A draft PR starts no review job, and marking it ready starts round 1.
 - [ ] A push starts a round on the new head. The checkout is the PR's head, not the merge commit.
@@ -323,13 +326,14 @@ GitHub Actions:
 - [ ] "Run workflow" with a budget: the round report shows that budget.
 - [ ] The sandbox starts on `ubuntu-latest` with `bubblewrap` and `socat`. Note what else it needed: Ubuntu 24.04 restricts user namespaces.
 - [ ] The installer installs the pinned Claude Code version.
-- [ ] A review job that fails leaves no status on the head, and the required check keeps the PR from merging.
-- [ ] A job that passes 30 minutes is cancelled, and the next run does the round again.
+- [ ] A review job that fails: `publish` still runs (`always()`), reads the outputs of `pending`, finds no artifact, and sets the head to `incomplete: review job produced no round`.
+- [ ] A model step that passes `STEP_TIMEOUT`: the round is `incomplete` with `claude timed out`, and `publish` posts it.
+- [ ] A review job that passes 30 minutes is cancelled, `publish` still runs and sets `incomplete`, and the next run does the round again.
 
 GitLab CI:
 
-- [ ] A push to a merge request runs `daedalus-land-review`, then `daedalus-land-publish`: one published review, the state note, and the `daedalus-land` status.
-- [ ] The review job does not receive `DAEDALUS_LAND_GL_TOKEN` (list the variable names, never the values). The publish job receives it through the environment, and `action: access` starts no deployment.
+- [ ] A push to a merge request runs `daedalus-land-pending`, `daedalus-land-review`, then `daedalus-land-publish`: the `daedalus-land` status is `pending` first, and then one published review, the state note, and the final status.
+- [ ] The review job does not receive `DAEDALUS_LAND_GL_TOKEN` (list the variable names, never the values). The pending job and the publish job receive it through the environment, and `action: access` starts no deployment.
 - [ ] The `read_api` token reads all that the review phase needs: the merge request, its `discussions`, `versions`, and `commits`, `GET /users/:id`, `members/all/:id`, and the last editor of the state note through `POST /api/graphql`. Note any call it is refused.
 - [ ] The publish job installs no `claude`, and posts.
 - [ ] After the review job's `git remote set-url`, `.git/config` holds no token.
@@ -340,7 +344,8 @@ GitLab CI:
 - [ ] Two pipelines on one merge request: no two jobs overlap. Note whether the second review ran between the first pipeline's two jobs, and what its publish job then did.
 - [ ] The sandbox starts on your runner. Note the executor and what it needed.
 - [ ] Whether the `daedalus-land` status alone keeps the merge request from merging under "Pipelines must succeed", or only the failed publish job does.
-- [ ] A job that passes 30 minutes is cancelled, and the next pipeline does the round again.
+- [ ] A review job that fails or passes 30 minutes: `daedalus-land-publish` still runs (`when: always`), finds no artifact, and sets the head to `incomplete: review job produced no round`. The next pipeline does the round again.
+- [ ] A model step that passes `DAEDALUS_LAND_STEP_TIMEOUT`: the round is `incomplete` with `claude timed out`, and the publish job posts it.
 
 ## The dry-run directory
 

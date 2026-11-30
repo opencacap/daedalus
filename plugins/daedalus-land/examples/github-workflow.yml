@@ -1,12 +1,15 @@
-# daedalus-land on GitHub Actions: one review round per run, in two jobs.
+# daedalus-land on GitHub Actions: one review round per run, in three jobs.
 #
 # Copy this file to .github/workflows/daedalus-land.yml on the default branch. Setup, secrets, and the
 # sandbox checklist are in the daedalus-land README, section "CI".
 #
+#   pending  holds the bot's write credential and runs no model. It reads the PR and sets the
+#            `daedalus-land` status check of its head to pending.
 #   review   holds a read-only token and the model credential. It runs the model on the PR's code and
 #            uploads the round as an artifact. It can write nothing to the repository or the PR.
 #   publish  holds the bot's write credential and runs no model. It checks the artifact, posts the round,
-#            and sets the `daedalus-land` status check.
+#            and sets the status check. It runs after a review job that failed or timed out too, and
+#            then sets the check to incomplete, so no head is left pending.
 #
 # This file has not run on GitHub yet: go through the checklist in the README on a sandbox PR first.
 name: daedalus-land
@@ -29,9 +32,9 @@ on:
         required: false
         type: string
 
-# One round at a time on a PR, and a round is never cancelled. A run that the review job's `if` skips
+# One round at a time on a PR, and a round is never cancelled. A run that the pending job's `if` skips
 # gets a group of its own: in the PR's group it would replace a pending round and then do nothing.
-# The condition is the review job's `if`: keep the two the same.
+# The condition is the pending job's `if`: keep the two the same.
 concurrency:
   group: >-
     ${{
@@ -64,9 +67,13 @@ env:
   DAEDALUS_REF: main
   CLAUDE_CODE_VERSION: "2.1.326"
   ROUND_DIR: ${{ github.workspace }}/round
+  # The longest one model step may run, in seconds. Keep it well below the review job's `timeout-minutes`,
+  # with room for the job's other steps: the driver then ends the round as incomplete by itself, and the
+  # publish job posts why.
+  STEP_TIMEOUT: "1200"
 
 jobs:
-  review:
+  pending:
     # No round for a draft, for a PR from a fork, for the bot's own comments, or for a comment by someone
     # who is not an owner, a member, or a collaborator. A fork's code must never meet the secrets, and
     # `issue_comment` runs have them even for a fork's PR, so the first step checks the PR again.
@@ -87,11 +94,10 @@ jobs:
           && github.event.comment.user.login != vars.DAEDALUS_LAND_BOT
           && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
-      # For Bedrock, Vertex, or Foundry through OIDC, add `id-token: write` and your cloud's login step.
     outputs:
       review: ${{ steps.pr.outputs.review }}
       head: ${{ steps.pr.outputs.head }}
@@ -119,8 +125,8 @@ jobs:
         with:
           ref: ${{ steps.pr.outputs.head }}
           path: pr
-          fetch-depth: 0  # a delta round needs the last reviewed head and the merge base
-          persist-credentials: false  # the model can read .git/config
+          fetch-depth: 0  # the config is read at the merge base with the target
+          persist-credentials: false
 
       - name: Check out daedalus
         if: steps.pr.outputs.review == 'true'
@@ -131,10 +137,49 @@ jobs:
           path: daedalus
           persist-credentials: false
 
+      - name: Set the status check to pending
+        if: steps.pr.outputs.review == 'true'
+        working-directory: pr
+        env:
+          # The credential that the config names, as in the publish job. This job holds no model credential.
+          DAEDALUS_LAND_GH_APP_KEY: ${{ secrets.DAEDALUS_LAND_GH_APP_KEY }}
+          PR_URL: ${{ steps.pr.outputs.url }}
+          BASE: ${{ steps.pr.outputs.base }}
+        # `--phase pending` calls no model and reads no round: it sets `pending` on the PR's head.
+        run: |
+          python3 "$GITHUB_WORKSPACE/daedalus/plugins/daedalus-land/driver/land.py" "$PR_URL" \
+            --phase pending --target "origin/$BASE"
+
+  review:
+    needs: pending
+    if: needs.pending.outputs.review == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      # For Bedrock, Vertex, or Foundry through OIDC, add `id-token: write` and your cloud's login step.
+    steps:
+      # A round must run on the PR's head, not on the merge commit that `actions/checkout` takes by default.
+      - name: Check out the PR's head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.pending.outputs.head }}
+          path: pr
+          fetch-depth: 0  # a delta round needs the last reviewed head and the merge base
+          persist-credentials: false  # the model can read .git/config
+
+      - name: Check out daedalus
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: opencacap/daedalus
+          ref: ${{ env.DAEDALUS_REF }}
+          path: daedalus
+          persist-credentials: false
+
       # The review runs its shell commands in Claude Code's sandbox, which needs these two packages on
       # Linux. Where the sandbox cannot start, the round is incomplete: see the checklist in the README.
       - name: Install Claude Code and the sandbox's packages
-        if: steps.pr.outputs.review == 'true'
         run: |
           sudo apt-get update --quiet
           sudo apt-get install --yes --no-install-recommends bubblewrap socat
@@ -144,7 +189,6 @@ jobs:
       # Values from the event (a branch name, a comment) reach the script only through `env`, never
       # through `${{ }}` inside `run`.
       - name: Review
-        if: steps.pr.outputs.review == 'true'
         working-directory: pr
         env:
           # The model credential, in this job only. Never CLAUDE_CODE_OAUTH_TOKEN: a subscription login
@@ -156,18 +200,17 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # The bot's login: the token above is another identity, and the state is the bot's comment.
           BOT: ${{ vars.DAEDALUS_LAND_BOT }}
-          PR_URL: ${{ steps.pr.outputs.url }}
-          BASE: ${{ steps.pr.outputs.base }}
+          PR_URL: ${{ needs.pending.outputs.url }}
+          BASE: ${{ needs.pending.outputs.base }}
           BUDGET: ${{ inputs.budget }}
         # `--phase review` writes the round and posts nothing, and it passes `--no-checks` to the code
         # review. The model session gets neither token.
         run: |
           python3 "$GITHUB_WORKSPACE/daedalus/plugins/daedalus-land/driver/land.py" "$PR_URL" \
             --phase review --dry-run "$ROUND_DIR" --read-credential env:GITHUB_TOKEN --bot "$BOT" \
-            --target "origin/$BASE" ${BUDGET:+--budget "$BUDGET"}
+            --target "origin/$BASE" --step-timeout "$STEP_TIMEOUT" ${BUDGET:+--budget "$BUDGET"}
 
       - name: Upload the round
-        if: steps.pr.outputs.review == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: daedalus-land-round
@@ -176,8 +219,10 @@ jobs:
           retention-days: 1
 
   publish:
-    needs: review
-    if: needs.review.outputs.review == 'true'
+    needs: [pending, review]
+    # `always()`: also after a review job that failed, timed out, or never started. The head is pending
+    # by then, and this job is the one that says how the round ended.
+    if: always() && needs.pending.outputs.review == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -187,7 +232,7 @@ jobs:
       - name: Check out the PR's head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ needs.review.outputs.head }}
+          ref: ${{ needs.pending.outputs.head }}
           path: pr
           fetch-depth: 0
           persist-credentials: false
@@ -200,7 +245,9 @@ jobs:
           path: daedalus
           persist-credentials: false
 
+      # A review job that died uploaded nothing. The next step then finds no round, and reports that.
       - name: Download the round
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: daedalus-land-round
@@ -212,11 +259,12 @@ jobs:
           # The credential that the config names (`privateKey: env:DAEDALUS_LAND_GH_APP_KEY`). With
           # `kind: token`, pass that token's secret under the name the config gives instead.
           DAEDALUS_LAND_GH_APP_KEY: ${{ secrets.DAEDALUS_LAND_GH_APP_KEY }}
-          PR_URL: ${{ needs.review.outputs.url }}
-          BASE: ${{ needs.review.outputs.base }}
+          PR_URL: ${{ needs.pending.outputs.url }}
+          BASE: ${{ needs.pending.outputs.base }}
         # `--phase publish` checks the directory as untrusted input, reads the state again, posts the
-        # round, and sets the status check. It calls no model. Exit status 1 means the round ran and
-        # could not be posted: the job fails.
+        # round, and sets the status check. It calls no model. With no round in the directory, it sets
+        # the check of the PR's head to `incomplete: review job produced no round`. Exit status 1 means
+        # that the round could not be posted, or that there was none: the job fails.
         run: |
           python3 "$GITHUB_WORKSPACE/daedalus/plugins/daedalus-land/driver/land.py" "$PR_URL" \
             --phase publish --dry-run "$ROUND_DIR" --target "origin/$BASE"

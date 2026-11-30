@@ -197,8 +197,10 @@ def session_env():
     return env
 
 
-def claude_runner(repo, plugin_dirs, add_dirs, claude="claude"):
+def claude_runner(repo, plugin_dirs, add_dirs, claude="claude", timeout=TIMEOUT_SECONDS):
     """Return the runner that calls `claude -p` in `repo`, under the caller's own Claude Code login.
+
+    A call that runs longer than `timeout` seconds is stopped, and its step has failed.
 
     A review runs in the checkout, loads the plugins in `plugin_dirs`, and may read the directories in
     `add_dirs` and the plugins' own files. A judge or a classifier gets no tool at all and runs in an
@@ -230,9 +232,9 @@ def claude_runner(repo, plugin_dirs, add_dirs, claude="claude"):
         try:
             with tempfile.TemporaryDirectory() as empty:
                 done = subprocess.run(args, cwd=repo if step == "review" else empty, env=session_env(),
-                                      capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+                                      capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
-            return result(error="failed", detail=f"claude timed out after {TIMEOUT_SECONDS} seconds")
+            return result(error="failed", detail=f"claude timed out after {timeout} seconds")
         except OSError as error:
             raise Stop(f"cannot run {claude}: {error}")
         # The review cites core's rule files by path. The copy's path changes with every run, so it is cut

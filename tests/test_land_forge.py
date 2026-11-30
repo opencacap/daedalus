@@ -550,6 +550,43 @@ class PhaseSuite:
         """The publish job: the credential of the config, and no replay runner."""
         return self.phase("publish", name, env={**self.fake.env, **(env or {})})
 
+    def pending_phase(self, env=None):
+        """The pending job: the credential of the config, no directory, and no replay runner."""
+        command = [sys.executable, "-B", str(DRIVER), self.fake.url, "--phase", "pending"]
+        return subprocess.run(command, cwd=self.repo.root, env={**GIT_ENV, **self.fake.env, **(env or {})},
+                              capture_output=True, text=True)
+
+    def test_the_pending_phase_sets_pending_on_the_prs_head_and_runs_no_model(self):
+        head = self.push(**{"src/app.py": numbered(20) + ADDED})
+
+        done = self.pending_phase(env={"DAEDALUS_LAND_CLAUDE": str(self.tmp / "no-claude")})
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.fake.writes, ["status"])
+        self.assertEqual(self.fake.statuses, [(head, "pending", "pending: a review round is running")])
+        self.assertNotIn(self.fake.token, done.stdout + done.stderr)
+
+    def test_the_pending_phase_stops_without_the_write_credential(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+
+        done = self.pending_phase(env={"LAND_TEST_FORGE_TOKEN": ""})
+
+        self.assertEqual(done.returncode, 2)
+        self.assertEqual(self.fake.writes, [])
+
+    def test_the_publish_phase_reports_a_review_job_that_left_no_round(self):
+        head = self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.out("empty").mkdir(parents=True)
+        for name in ("missing", "empty"):  # the review job died before, or while, it wrote the round
+            with self.subTest(directory=name):
+                done = self.publish_phase(name)
+
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("land.py: the round was not posted: review job produced no round", done.stderr)
+                self.assertEqual(self.fake.statuses[-1], (head, "failing", "incomplete: review job produced no round"))
+        self.assertEqual(self.fake.writes, ["status", "status"])
+        self.assertIsNone(self.fake.state_note)
+
     def test_the_review_phase_reads_with_its_own_token_and_resolves_no_write_credential(self):
         head = self.push(**{"src/app.py": numbered(20) + ADDED})
 
@@ -648,6 +685,9 @@ class PhaseSuite:
                                            "--bot", self.fake.bot],
             "publish without a directory": ["--phase", "publish"],
             "publish with a read credential": ["--phase", "publish", "--read-credential", "env:LAND_TEST_READ_TOKEN", *directory],
+            "pending with a read credential": ["--phase", "pending", "--read-credential", "env:LAND_TEST_READ_TOKEN"],
+            "pending with the bot": ["--phase", "pending", "--bot", self.fake.bot],
+            "a step timeout of zero": ["--step-timeout", "0", *directory],
             "a read credential without a phase": ["--read-credential", "env:LAND_TEST_READ_TOKEN", *directory],
             "the bot without a phase": ["--bot", self.fake.bot, *directory],
         }

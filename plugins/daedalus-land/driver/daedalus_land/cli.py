@@ -2,6 +2,7 @@
 
 Usage: land.py <PR URL> [--dry-run <dir>] [--target <ref>] [--full] [--budget <usd>] [--path workflow|skill]
        land.py --state-file <path> --target <ref> --dry-run <dir> [--full] [--budget <usd>] [--path workflow|skill]
+       land.py <PR URL> --phase pending [--target <ref>]
        land.py <PR URL> --phase review --dry-run <dir> --read-credential <env:NAME | file:PATH> --bot <login> [...]
        land.py <PR URL> --phase publish --dry-run <dir> [--target <ref>]
 """
@@ -17,6 +18,8 @@ from .gitio import Stop, commit, git, merge_base
 
 LAND_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_BRANCH = "origin/HEAD"
+PENDING = "pending: a review round is running"
+NO_ROUND = "review job produced no round"
 
 
 def write_dry_run(out, result):
@@ -67,15 +70,44 @@ def settled_target(repo, pr, named_target, settings, first):
     return target
 
 
+def pending_phase(url, named_target):
+    """Set the status check of the PR's head to `pending`, and return the exit status. No model runs here.
+
+    It is the first job of a CI run, so a review job that dies leaves a head that is not passing.
+    """
+    try:
+        repo = git(Path.cwd(), "rev-parse", "--show-toplevel").strip()
+        adapter, settings, first = connect(repo, url, named_target)
+        pr = adapter.pull_request()
+        settled_target(repo, pr, named_target, settings, first)
+        if not pr["open"]:
+            raise Stop("the pull request is closed")
+        adapter.set_status(pr["head"], "pending", PENDING)
+    except Stop as stop:
+        print(f"land.py: {stop}", file=sys.stderr)
+        return 2
+    print(f"{PENDING}, on {pr['head'][:7]}")
+    return 0
+
+
 def publish_phase(url, named_target, directory):
-    """Post the round that the review phase wrote to `directory`, and return the exit status. No model runs here."""
+    """Post the round that the review phase wrote to `directory`, and return the exit status. No model runs here.
+
+    With no directory, or an empty one, the review job failed or was cut off before it wrote a round. The
+    PR's head then gets `incomplete`, so it does not stay `pending`.
+    """
     reached = False
     try:
         repo = git(Path.cwd(), "rev-parse", "--show-toplevel").strip()
         adapter, settings, first = connect(repo, url, named_target)
-        settled_target(repo, adapter.pull_request(), named_target, settings, first)
+        pr = adapter.pull_request()
+        settled_target(repo, pr, named_target, settings, first)
         reached = True
-        posted = publish.publish(adapter, directory)
+        if Path(directory).is_dir() and any(Path(directory).iterdir()):
+            posted = publish.publish(adapter, directory)
+        else:
+            adapter.set_status(pr["head"], "incomplete", f"incomplete: {NO_ROUND}")
+            posted = {"posted": False, "reasons": [NO_ROUND]}
     except Stop as stop:
         print(f"land.py: {stop}", file=sys.stderr)
         return 1 if reached else 2  # 1: the round ran in the review phase, and posting it failed
@@ -90,9 +122,11 @@ def publish_phase(url, named_target, directory):
 def check_phase(parser, args):
     """Refuse the options that a CI phase cannot run with. Nothing about a phase is read from the environment."""
     review = args.phase == "review"
-    if args.phase and not (args.pr and args.dry_run):
-        parser.error("--phase needs a PR URL and --dry-run <dir>, the directory that the review phase writes "
-                     "and the publish phase posts")
+    if args.phase == "pending" and not args.pr:
+        parser.error("--phase pending needs a PR URL")
+    if args.phase in ("review", "publish") and not (args.pr and args.dry_run):
+        parser.error(f"--phase {args.phase} needs a PR URL and --dry-run <dir>, the directory that the review phase "
+                     "writes and the publish phase posts")
     if review and not (args.read_credential and args.bot):
         parser.error("--phase review needs --read-credential and --bot")
     if not review and (args.read_credential or args.bot):
@@ -131,8 +165,11 @@ def main(argv=None):
                         help="the daedalus-core plugin directory (default: the one next to this plugin)")
     parser.add_argument("--replay", metavar="FILE", help="replay recorded runner results instead of calling claude")
     parser.add_argument("--replies-file", metavar="PATH", help="with --state-file: read the new replies from this file")
-    parser.add_argument("--phase", choices=("review", "publish"),
-                        help="in CI: `review` writes the round to --dry-run and posts nothing; `publish` posts that directory")
+    parser.add_argument("--step-timeout", type=int, metavar="SECONDS",
+                        help=f"stop a model step after this long (default: {runner.TIMEOUT_SECONDS}); the round is then incomplete")
+    parser.add_argument("--phase", choices=("pending", "review", "publish"),
+                        help="in CI: `pending` sets the status check to pending; `review` writes the round to --dry-run "
+                             "and posts nothing; `publish` posts that directory")
     parser.add_argument("--read-credential", metavar="REF",
                         help="with --phase review: the read-only token to read the forge with, as env:<NAME> or file:<path>")
     parser.add_argument("--bot", metavar="LOGIN", help="with --phase review: the identity that posts, whose state is read")
@@ -144,6 +181,10 @@ def main(argv=None):
         parser.error("pass a PR URL, or --state-file with --target and --dry-run")
     if args.budget is not None and args.budget <= 0:
         parser.error("--budget must be above 0")
+    if args.step_timeout is not None and args.step_timeout <= 0:
+        parser.error("--step-timeout must be above 0")
+    if args.phase == "pending":
+        return pending_phase(args.pr, args.target)
     if args.phase == "publish":
         return publish_phase(args.pr, args.target, args.dry_run)
 
@@ -172,9 +213,10 @@ def main(argv=None):
                 run = runner.replay_runner(args.replay)
             else:
                 core = runner.core_plugin_dir(args.core_plugin_dir, LAND_DIR)
-                run = runner.claude_runner(repo, [core, LAND_DIR], [out], os.environ.get("DAEDALUS_LAND_CLAUDE", "claude"))
+                run = runner.claude_runner(repo, [core, LAND_DIR], [out], os.environ.get("DAEDALUS_LAND_CLAUDE", "claude"),
+                                           args.step_timeout or runner.TIMEOUT_SECONDS)
             if adapter and not args.dry_run and before["gate"]["head"] != start["pr"]["head"]:
-                adapter.set_status(start["pr"]["head"], "pending", "pending: a review round is running")
+                adapter.set_status(start["pr"]["head"], "pending", PENDING)
             result = rounds.run_round(repo, target, before or state.load(args.state_file), options, run, out)
             write_dry_run(out, result)
             if adapter and not args.dry_run:

@@ -15,7 +15,7 @@ from land_fixtures import DRIVER, GIT_ENV, Repo, Round, core_report, finding, nu
 
 FAKE_CLAUDE = """\
 #!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 
 calls = Path(os.environ["FAKE_CLAUDE_DIR"])
@@ -32,6 +32,7 @@ git_env = {name: value for name, value in os.environ.items() if name.startswith(
 (calls / f"argv-{number}.json").write_text(json.dumps(
     {"argv": argv, "cwd": os.getcwd(), "plugins": plugins, "settings": settings, "git_env": git_env}))
 reply = json.loads((calls / "replies.json").read_text())[number - 1]
+time.sleep(reply.get("sleep", 0))
 # A real review cites files of the core plugin by the path it was loaded from.
 sys.stdout.write(reply["stdout"].replace("{CORE}", plugins[0]["dir"] if plugins else ""))
 sys.stderr.write(reply.get("stderr", ""))
@@ -274,6 +275,13 @@ class ClaudeRunnerTest(unittest.TestCase):
 
         self.assertEqual(reasons, ["budget exceeded ($0.62 of $0.60)"])
         self.assertEqual(under, ["budget exceeded ($0.62 of $0.70)"])
+
+    def test_a_model_step_that_passes_the_step_timeout_makes_the_round_incomplete(self):
+        slow = {"stdout": stream(INIT, success(core_report())), "sleep": 30}
+
+        reasons = self.reasons(slow, args=("--step-timeout", "1"))
+
+        self.assertEqual(reasons, ["review failed: claude timed out after 1 seconds"])
 
     def test_the_last_result_event_counts(self):
         result = self.run_round(stream(INIT, success("working on it", cost=0.5), success(core_report(), cost=2.0)))
