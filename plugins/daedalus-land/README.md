@@ -4,7 +4,8 @@
 
 - Round 1 reviews the whole PR.
 - Each later round reviews only what changed since the last reviewed head. Findings on code that the push did not touch are counted and not posted.
-- Each posted finding gets a PR-scoped id such as `F7`.
+- Each posted finding gets a PR-scoped id such as `F7`, and keeps it: a finding that a later round reports again is matched to its id.
+- Open findings are rechecked when a push changes their file. A finding closes only when a verifier confirms the fix, or when its code is deleted.
 - One gate says `pass`, `blocked`, or `incomplete` for the PR's head.
 
 **This version posts to GitHub from a developer's machine.** A round reads the pull request, posts its new findings, keeps its state in one comment on the PR, and sets a status check. `--dry-run` writes what the round would post to a directory instead. GitLab, rulings, and the CI jobs come in later versions.
@@ -157,8 +158,9 @@ The bot never approves, requests changes, resolves or unresolves a thread, dismi
 | `state-comment.md` | The new state comment: the gate summary, the round's short report, the round history, and the hidden state marker. |
 | `state.json` | The state, decoded. |
 | `gate.json` | The gate: `state`, `head`, `summary`, the blocking ids, and the reasons of an incomplete round. |
-| `round.json` | The round report: its kind and why, the delta, the lenses run and skipped, every model call with its model, budget, cost, error kind, and denied tool calls. |
-| `delta.patch` | In a delta round, the patch the code review got. |
+| `round.json` | The round report: its kind and why, the delta, the lenses run and skipped, every model call with its model, budget, cost, error kind, and denied tool calls. `findings` says what became of each reported finding (`posted`, `known`, `held`, or `promoted`, with the id it matched and the matching tier), and `recheck` gives each rechecked finding's result and its state before and after. |
+| `delta.patch` | In a delta round, the patch the code review got. It is empty when the round only rechecks. |
+| `recheck.json` | The known findings the code review rechecked, when the round has any. |
 
 This directory is also what gets posted. A round without `--dry-run` writes the same files to a temporary directory and publishes that directory, and the publish job of a CI setup will publish the directory that the review job wrote. Publishing reads `payload.json`, `state.json`, `gate.json`, and the notes of `round.json`. It treats them as untrusted, because the job that wrote them ran a model on untrusted code. Before any request it checks that:
 
@@ -184,8 +186,47 @@ The state has the shape of the spec: `version`, `revision`, `lastReviewedSha`, `
 Known limits of the delta:
 
 - A line is compared by content, with its count per file: each copy of a line beyond its count in the old PR diff is a delta line, and the first copies are taken as the known ones. A pure reorder of lines the PR had already added is therefore not a delta. That is the price of ignoring line numbers.
-- A push that only removes lines the PR had added puts their files in the delta, and the round is not skipped, but its delta patch is empty: no finder runs, and the round completes. The round report says so. Rechecking the open findings in those files, and closing a finding whose code is gone, comes with the recheck.
+- A push that only removes lines the PR had added puts their files in the delta, and the round is not skipped, but its delta patch is empty: no finder runs, and the round report says so. A finding whose code is gone closes as `code removed`. The open findings left in those files are rechecked: the code review gets the empty patch, so it runs only the recheck.
 - A file renamed since the last round is reviewed whole under its new path, with its old path listed in the delta.
+
+## Finding identity
+
+A finding is known by its id, never by a hash. Each round does three things to keep the ids stable.
+
+**It follows the known findings to HEAD.** A renamed file updates a finding's path (git rename detection between the last reviewed head and HEAD). Code that moved inside its file updates the line: the finding's `code` is looked up in the file with whitespace and line breaks ignored, and of several copies the one nearest to the old line counts. Code moved to another file is not followed.
+
+**It closes a finding whose code is gone as `code removed`**, with no recheck: its file is gone, or its code was in the file at the last reviewed head, is not there now, and the push added no line to that file. When the push also added lines to the file, the code may have been rewritten, so the recheck decides. A finding never closes because a round did not report it.
+
+**It matches what the review reports with the known findings of the same file**: open, ruled, withdrawn, and held ones. Matching is one to one.
+
+- **Tier 1, in code.** Two findings are the same when their `code` overlaps (equal after whitespace is normalized, or one contains the other) and they share a rule source or a lens family. A rule source is the part of a cited rule before ` — `. A lens family is the lens id without a suffix such as `-a`. Overlapping code alone is not enough: two defects can sit on one line. The closest pairs are taken first: the same quote before a longer or shorter one, then the nearest line.
+- **Tier 2, one judge call per round** on `models.judge`, with no tool. It gets the reported findings that tier 1 left, each with the unmatched known findings of its file, and answers a known id or `new` for each. The driver checks every answer: only an unmatched known finding in the same file can be taken. A judge call that fails, or a reply with no answers, makes the round incomplete. The judge's cost counts toward the round's budget.
+
+A matched finding keeps its id and is not posted again. Its line follows the report. A ruled or withdrawn finding that comes back is noted (`F4 reported again: known, ruled (accept)`) and stays as it was. Its severity changes only from a report inside the round, and the round report shows it (`F3 H→M`). A match outside the round leaves the severity and says `F3 reported as H outside the delta`.
+
+### Held findings
+
+A finding outside the round that matches nothing is **held**: kept in `held[]` under an internal key such as `h3.1`, with no id, no thread, and no effect on the gate. A held record stores `file`, `line`, `lens`, `rule`, the normalized `code` cut to 300 characters, the `claim` cut to 500, the severity of its latest report, and the round that first saw it.
+
+- A later finding outside the round that matches a held one counts as known: `2 outside this round: 1 known (1 held), 1 new, not posted`.
+- When a later round reports it inside its diff, it is posted with a new id: `F12: first seen outside the delta in round 3`. A held finding on the target's code stays held in a full round.
+- It is dropped when its code is gone, and oldest first when the state comment passes its size limit: `2 held findings dropped for state size`. Posted findings are never dropped. If the comment is still too long with no held finding left, the round is incomplete.
+- A new C or H outside the round never blocks. The round report says `new H finding outside this round at <file>:<line>: consider a full round`, once: when it comes back it is a known held finding.
+
+## Recheck
+
+An open finding is rechecked when its file is in the delta. The code review gets these findings through `--recheck`, and a fresh verifier answers for each one. In a round with no baseline, the whole PR diff is the delta.
+
+| Verifier's answer | The finding |
+| --- | --- |
+| `open` | Stays open, and takes the verifier's current code and location as its anchor. |
+| `cannot tell` | Becomes `cannot tell`, which still blocks at C or H. |
+| `fixed` | Closes as `fixed` (`F7: fixed at abc1234`), with two exceptions. When the finding's code is unchanged, the verifier's citation must be in or next to a hunk of the delta patch, in any file; otherwise the finding stays open with `F7: fixed claimed, no change in delta`. And when the same round's review reports the finding again, it stays open. |
+| `refuted` | Stays open: `F7: recheck refuted without a dispute, kept open`. Two verifiers that disagree on unchanged code are run-to-run variance. |
+
+"Next to" means inside a hunk of the delta patch, which holds 3 lines of context around each delta line. Where the push removed lines that the PR had added, the patch cannot show where they were, so a citation anywhere in that file counts.
+
+A caller can pass a **dispute** per finding: a reply that argues against it. The reply reader that supplies disputes comes in a later version; the round already takes them (`options["disputes"]` of `rounds.run_round`). A disputed finding is rechecked even when nothing changed, the dispute goes to the verifier as an unverified claim, and the guard on `fixed` does not apply. `refuted` after a dispute withdraws an M or L finding, and marks a C or H finding `withdrawal proposed`, which still blocks until a person confirms.
 
 ## The gate
 
@@ -204,7 +245,9 @@ An incomplete round posts nothing, assigns no id, and leaves `lastReviewedSha` w
 | `model overloaded after 3 attempts` | The API was overloaded for the first call and for 2 reruns. |
 | `<lens> returned no result`, and the other verification gaps of the code review | The code review's verification status is `INCOMPLETE`. |
 | `Review stopped: ...` | The code review stopped. |
-| `review failed: ...` | Anything else: no result, a reply that is not a report, a plugin that did not load, a timeout. |
+| `review failed: ...` | Anything else: no result, a reply that is not a report, a plugin that did not load, a timeout, a report with no recheck result for a finding it was given. |
+| `matcher judge failed: ...` | The judge call of the matcher failed, or its reply held no answers. |
+| `state over budget (N of LIMIT characters)` | The state comment is too long even with every held finding dropped. |
 
 When the Workflow tool is refused or missing before any agent starts, the driver reruns the review once on the skill path, and the round report says so. A failure after an agent has started never falls back.
 
@@ -226,7 +269,7 @@ models:
   review:
     full: claude-opus-5-5
     delta: claude-opus-5-5
-  judge: claude-haiku-5-5      # not used yet
+  judge: claude-haiku-5-5      # the matcher's judge call
 budget:
   fullUsd: 20
   deltaUsd: 15
@@ -322,11 +365,65 @@ These are defaults the spec left open. They may change with evidence.
 | A rate-limited call | Sent again up to 3 times, after `Retry-After`, or after 60 seconds when GitHub names no wait. A wait over 300 seconds ends the round. |
 | Longest read | 50 pages of 100 comments or files, and 16 MB for one response. |
 | Size checks before publishing | 4 MB for one file, 300 comments in a block, and room of 160 characters in the state comment for the ids of each new finding. |
-| State too large for a comment | The round is `incomplete`. Dropping held findings first comes with the state budget. |
+| State too large for a comment | The round drops held findings, oldest first, until the state fits. If it still does not fit, the round is `incomplete`. Publishing applies the same rule to the directory and drops nothing: a state that does not fit is `incomplete`. |
 | A lost race on the same head | No status check is set: the round that won owns it. |
 | A foreign state comment that stops a round | One by a bot, or by someone with write access, that records its own author as the identity. |
 | First line of a closed finding's comment | `**F7 (H)** — <state> at <short head SHA>`. The title it replaces is not kept. |
 | An installation token | Minted again after 50 minutes, since a round can run longer than the hour the token lasts. |
+| A push that only removes lines | Its files are in the delta. Findings whose code is gone close as `code removed`, and the open findings in those files are rechecked with no finder. |
+| "A shared rule" in tier 1 | The same rule source: the part of a cited rule before ` — `. |
+| `code removed` inside a file that still exists | The code was there at the last reviewed head, is not at HEAD, and the push added no line to the file. Otherwise the recheck decides. |
+| "Unchanged anchor" for the guard on `fixed` | The finding's code is still in its file at HEAD, or it was not found at the last reviewed head either. |
+| "Next to a delta hunk" | Inside a hunk of the delta patch: within 3 lines of a delta line. Anywhere in a file that lost lines of the PR diff. |
+| `fixed` from the recheck, and the round reports the finding again | The finding stays open. |
+| Severity from a recheck | Not taken: the code review's recheck result carries no severity. |
+| A ruled or withdrawn finding whose code is gone | Stays as it was. Only open findings close as `code removed`. |
+| A `withdrawal proposed` finding rechecked with no new dispute | Keeps its state unless the answer is `fixed`. |
+| Held record lengths | `code` 300 characters, `claim` 500. The judge sees the same lengths. |
+| State comment limit | On a PR, the forge's comment limit (65,536 characters on GitHub), less 160 characters for the ids of each new finding. With `--state-file`, 60,000 characters (`state.STATE_LIMIT`). |
+| A judge answer that names no usable finding | The reported finding is new. |
+
+## Evals
+
+`evals/run.py` runs every round of a PR in dry run, one after the other, and `evals/score.py` scores the dry-run directories against labels. The three fixtures are synthetic PRs:
+
+| Fixture | Rounds | Seeds |
+| --- | --- | --- |
+| `repeats` | full, then full on request after a push that only moves the code | A moved line, reworded claims, and two defects on one line. |
+| `recheck` | full, then delta | A fix outside the anchor (a guard above the flagged line), a finding whose anchor is unchanged in the same file, and one new defect in the delta. |
+| `held` | full, full on request at the same head, then delta | A defect on the target's code that repeats, and a push that edits its line. |
+
+```sh
+python3 plugins/daedalus-land/evals/run.py --out /tmp/land-evals/sonnet --model claude-sonnet-5-5 --budget 1.5
+python3 plugins/daedalus-land/evals/score.py --labels plugins/daedalus-land/evals/labels.json sonnet=/tmp/land-evals/sonnet
+```
+
+`--budget` caps each round, and a real run needs it. The scorer reports findings per round, findings on unchanged code, false merges and false splits against the labels, the tier 1 and tier 2 share of the matches, where each seeded defect stands after each round, and recall and mean cost per review model and round kind.
+
+**Private replays use the same scorer, with their data outside this repository.** Write a plan file that names a clone you can throw away and one commit per round, run `run.py --plan <plan.json> --out <dir>`, label the findings by hand (`assign` in the labels file), and score. The docstrings of `run.py` and `score.py` give both formats.
+
+### First results
+
+These are first results, not tuned defaults: **one run** of each fixture on 2026-11-30, 7 rounds in all, with `claude-sonnet-5-5` as the review model, `claude-haiku-5-5` as the judge, the Workflow path, Claude Code 2.1.326, and a $1.40 cap per round. `claude-opus-5-5` was not run, so there is no per-model comparison yet.
+
+| Fixture | Round | Kind | Reported | Posted | Outside: known (held), new | Recheck | Cost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `repeats` | 1 | full | 3 | 3 | 0 (0), 0 | - | $1.01 |
+| `repeats` | 2 | full | 3 | 0 | 0 (0), 0 | 3 open | $1.21 |
+| `recheck` | 1 | full | 3 | 3 | 0 (0), 0 | - | $0.98 |
+| `recheck` | 2 | delta | 4 | 2 | 1 (0), 0 | 1 fixed, 2 open | $1.32 |
+| `held` | 1 | full | 2 | 1 | 0 (0), 1 | - | $0.94 |
+| `held` | 2 | full | 2 | 0 | 1 (1), 0 | - | $0.93 |
+| `held` | 3 | delta | 2 | 2 | 0 (0), 0 | 1 open | $0.97 |
+
+- **Findings per round:** 19 reported and 11 posted over 7 rounds. A full round that reviewed unchanged code again posted nothing (`repeats` 2, `held` 2).
+- **Findings on unchanged code:** 3 were reported outside their round (2 known, 1 of them held, and 1 new). None was posted, and no finding was posted in a file outside the delta.
+- **Matching:** 8 matches, 5 in tier 1 (62%) and 3 in tier 2 (38%), with 0 false merges and 0 false splits against the labels. Tier 2 took the two repeats of the "no tests" finding, whose code quote changed between rounds, and the held finding whose line the push edited. Two label patterns were too loose in the first scoring and counted 1 false merge and 1 false split; both findings were matched correctly, and the patterns were corrected.
+- **Recheck:** the fix outside the anchor closed as `fixed`, and the finding with an unchanged anchor in the same file stayed `open`. Every verifier answered `open` there, so this run did not exercise the guard on `fixed`.
+- **Held:** the defect on the target's code was held in round 1, counted as known in round 2, and posted as `F2` with `first seen outside the delta in round 1` when round 3's delta reached it.
+- **Where each seeded defect stood after each round:** 10 of 11 as labelled.
+- **Recall and cost for `claude-sonnet-5-5`:** 6 of 8 seeded defects in full rounds at a mean of $1.02 per round (5 rounds), and 2 of 2 in delta rounds at a mean of $1.15 (2 rounds). The whole run cost $7.38.
+- **Not measured:** the review never reported the division by zero that shares a line with `eval` in `repeats`, in either round, so two defects on one line were not told apart by a real model here. The deterministic tests cover that case.
 
 ## Sandbox checklist
 
@@ -357,6 +454,6 @@ No automated test talks to a real forge. Run this once on a sandbox repository b
 python3 -B -m unittest discover -s tests -p 'test_land_*.py'
 ```
 
-The tests run the driver on synthetic git repositories. A replay runner returns recorded code review reports, and a fake `claude` executable (named by `DAEDALUS_LAND_CLAUDE`) stands in for the CLI. They need no model and no network beyond localhost.
+The tests run the driver on synthetic git repositories. A replay runner returns recorded code review reports and judge answers, and a fake `claude` executable (named by `DAEDALUS_LAND_CLAUDE`) stands in for the CLI. `test_land_evals.py` runs the eval harness and the scorer on replayed output. They need no model and no network beyond localhost.
 
 The forge tests (`test_land_forge.py`) run against a fake GitHub server on localhost (`tests/land_forge_fakes.py`), which speaks the REST and GraphQL calls the adapter makes and refuses a review the way GitHub does. Each suite runs once per fake in `FAKES`, so an adapter for another forge passes the same tests once its fake is in that table. Every test ends by checking that no resolve, approve, request-changes, or merge request was sent. `test_land_github.py` holds what only GitHub has, and its GitHub App tests need `openssl`.

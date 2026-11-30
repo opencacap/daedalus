@@ -78,7 +78,13 @@ def finding(file="src/app.py", line="2", severity="H", section="introduced", **f
     }
 
 
-def core_report(*findings, verification=None, skipped=()):
+def rechecked(finding_id, result="open", file="src/app.py", line="22", code="return a - b", citation=None):
+    """One entry of a report's `recheck`: what a fresh verifier says about a known finding."""
+    return {"id": finding_id, "result": result, "file": file, "line": line, "code": code,
+            "citation": citation or f"{file}:{line} — the code shows it."}
+
+
+def core_report(*findings, verification=None, skipped=(), recheck=None):
     """A `daedalus-core:code-review --json` report, as the runner returns it."""
     return {
         "version": 1,
@@ -86,7 +92,7 @@ def core_report(*findings, verification=None, skipped=()):
         "verdict": {"value": "NOT BLOCKING", "reason": "no confirmed C or H finding introduced by this diff."},
         "verification": verification or {"status": "COMPLETE", "reasons": []},
         "findings": list(findings),
-        "recheck": None,
+        "recheck": recheck,
         "lenses": {"run": ["correctness-a", "correctness-b"], "skipped": list(skipped)},
         "scopeGaps": [],
     }
@@ -137,6 +143,26 @@ def run_round(repo, out, *args, replay=(), state=None, env=None):
     command += ["--dry-run", str(out), "--replay", str(replay_file), *args]
     done = subprocess.run(command, cwd=repo.root, env={**GIT_ENV, **(env or {})}, capture_output=True, text=True)
     return Round(done, out)
+
+
+def round_in_process(repo, workdir, state, replies, **options):
+    """Run one round through the driver's own interface, and return what it returns.
+
+    This is for the inputs a round takes that the command line does not carry yet: `disputes`, which the
+    reply classifier will supply, and `stateLimit`, which a forge adapter will supply.
+    """
+    if str(DRIVER.parent) not in sys.path:
+        sys.path.insert(0, str(DRIVER.parent))
+    from daedalus_land import rounds, runner
+
+    replies = list(replies)
+
+    def replay(step, model, budget, schema, prompt, workflow=False):
+        entry = replies.pop(0)
+        return runner.result(entry.get("json"), entry.get("cost", 0.0), entry.get("error"), entry.get("detail"))
+
+    Path(workdir).mkdir(parents=True, exist_ok=True)
+    return rounds.run_round(str(repo.root), "main", state, options, replay, workdir)
 
 
 class RoundCase(unittest.TestCase):
