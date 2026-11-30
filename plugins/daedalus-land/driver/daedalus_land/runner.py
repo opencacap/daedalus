@@ -38,6 +38,9 @@ DENIED_TOOLS = ("Bash(git -*)", "Bash(git config *)") + tuple(
 # no hook of theirs, and no MCP server from .mcp.json.
 ISOLATION = ("--setting-sources", "user", "--strict-mcp-config")
 TIMEOUT_SECONDS = 3600  # provisional: one model step
+# Where forge tools keep a credential. The driver reads none of them, and the model session gets none of them.
+FORGE_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GITLAB_TOKEN",
+             "GITLAB_ACCESS_TOKEN", "CI_JOB_TOKEN")
 WORKFLOW_STOP = "the code-review workflow cannot run here"
 BUDGET_STOP = "Budget limit reached"
 CORE_VERSION = (0, 8, 0)  # the first daedalus-core with --json, --diff, --recheck, and --no-checks
@@ -181,13 +184,13 @@ def sandbox_settings(readable):
 
 
 def session_env():
-    """Return the environment of a `claude` call: git in the session reads no user or system config.
+    """Return the environment of a `claude` call: no forge credential, and git reads no user or system config.
 
     `--ext-diff` and `--textconv` then have no program to run, and no global attributes file can name one.
     The checkout's own `.git/config` still applies: keep credentials and programs out of it.
     """
     env = {name: value for name, value in os.environ.items()
-           if name != "GIT_EXTERNAL_DIFF" and not name.startswith("GIT_CONFIG_")}
+           if name != "GIT_EXTERNAL_DIFF" and not name.startswith("GIT_CONFIG_") and name not in FORGE_ENV}
     env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_COUNT": "2",
                 "GIT_CONFIG_KEY_0": "core.attributesFile", "GIT_CONFIG_VALUE_0": os.devnull,
                 "GIT_CONFIG_KEY_1": "core.excludesFile", "GIT_CONFIG_VALUE_1": os.devnull})

@@ -1,0 +1,285 @@
+"""A round on a forge: read the PR review's state at the start, and publish the round at the end.
+
+`read` gives a round its state: it resolves the identity, finds the state comment, refuses a state that
+someone else edited, and adopts the bot's finding comments that the state does not record. `publish` posts
+a dry-run directory in the write order:
+
+    1. validate the directory          (it comes from the job that ran the model, so it is not trusted)
+    2. read the state again            (compare-and-swap: a changed revision posts nothing)
+    3. post the block, and edit the first line of each finding that closed
+    4. write the state comment
+    5. set the status check
+
+Both use only the forge adapter interface, so they are the same for every forge.
+"""
+import json
+import re
+from pathlib import Path
+
+from . import gate, payload as payloads, rounds
+from . import state as states
+from .forge import ForgeError
+from .gitio import Stop, show
+from .state import CLOSED_STATES, OPEN_STATES, STATE_MARKER
+
+FINDING_MARKER = re.compile(r"<!-- daedalus-land:F(\d+) -->")
+FIRST_LINE = re.compile(r"\*\*F(\d+) \((C|H|M|L)\)\*\* — (.*)")
+CLOSED_LINE = re.compile(rf"({'|'.join(CLOSED_STATES)}) at [0-9a-f]{{7}}")
+SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+FILES = ("payload", "state", "gate", "round")
+# All provisional: see the README.
+MAX_FILE_BYTES = 4 * 1024 * 1024  # one file of a dry-run directory
+MAX_BLOCK_COMMENTS = 300  # new findings in one round
+MAX_PATH_CHARS = 1024
+ID_ROOM_CHARS = 160  # what the ids of one posted finding add to the state comment
+
+
+class Rejected(Stop):
+    """The dry-run directory is malformed or oversized. Nothing was sent to the forge."""
+
+
+def code_at(repo, comment):
+    """Return the code a comment is anchored to, from the commit it was posted on, or "" when git lacks it."""
+    text = repo and comment["commit"] and comment["path"] and show(repo, comment["commit"], comment["path"])
+    if not text or not comment["line"]:
+        return ""
+    start, _, end = comment["line"].partition("-")
+    return "\n".join(text.split("\n")[int(start) - 1:int(end or start)])
+
+
+def adopted(comment, number, round_number, repo):
+    """Return the finding record of one of the bot's own comments, or None when it does not read as a finding.
+
+    A comment shows less than a round knew: the record has no lens, and its code is what git has at the
+    comment's anchor.
+    """
+    first, _, rest = comment["body"].partition("\n")
+    header = FIRST_LINE.fullmatch(first.strip())
+    if not header or int(header[1]) != number or not comment["path"]:
+        return None
+    closed = CLOSED_LINE.fullmatch(header[3])
+    text = rest.partition("-->")[2]
+    rule = re.search(r"^\*\*Rule:\*\* (.+)$", text, re.M)
+    return {
+        "id": f"F{number}", "file": comment["path"], "line": comment["line"] or "1", "lens": "",
+        "rule": rule[1] if rule else None, "severity": header[2], "state": closed[1] if closed else "open",
+        "code": code_at(repo, comment), "claim": re.split(r"\n\n(?:\*\*|_)", text, maxsplit=1)[0].strip(),
+        "threadId": comment["thread"], "commentId": comment["id"], "firstSeen": round_number, "lastSeen": round_number,
+    }
+
+
+def read(adapter, repo=None, identity=None):
+    """Return what a round starts from: {"identity", "pr", "state", "comment", "reasons", "notes"}.
+
+    `comment` is the id of the state comment, or None. `reasons` says why the round must be incomplete.
+    State and markers are read only from comments by `identity`, which is the credential's own unless the
+    caller names the identity that posts. `repo` lets an adopted finding get its code back from git.
+    """
+    identity = identity or adapter.identity()
+    pr = adapter.pull_request()
+    comments = adapter.comments()
+    own = [comment for comment in comments if comment["author"] == identity]
+    holders = [comment for comment in own if comment["thread"] is None and STATE_MARKER in comment["body"]]
+    readable = [(states.decode(comment["body"]), comment) for comment in holders]
+    readable = [(state, comment) for state, comment in readable if state]
+    # A failed write can leave more than one state comment: the latest revision is the state.
+    state, holder = max(readable, key=lambda pair: pair[0]["revision"]) if readable else (None, holders[-1] if holders else None)
+
+    if state and state.get("identity") not in (None, identity):
+        raise Stop(f"forge identity changed: {states.one_line(state['identity'])} -> {identity}")
+    for comment in comments if not holder else ():
+        # A state comment of an identity that could post for the project means the credential was replaced.
+        # Anyone can write a marker in a comment, so one from a person without write access counts as nothing.
+        other = states.decode(comment["body"]) if comment["thread"] is None and comment["author"] != identity else None
+        if other and other.get("identity") == comment["author"] and (
+                comment["bot"] or adapter.permission(comment["author"]) == "write"):
+            raise Stop(f"forge identity changed: {states.one_line(comment['author'])} -> {identity}")
+
+    reasons, notes = [], []
+    editor = holder and adapter.last_editor(holder["id"])
+    if editor and editor != identity:
+        # Nothing of an edited state is used, and nothing is written over it: a person has to look at it.
+        fresh = {**states.new_state(), "identity": identity}
+        return {"identity": identity, "pr": pr, "state": fresh, "comment": holder["id"],
+                "reasons": [f"state edited by {states.one_line(editor)}"], "notes": notes}
+    marked = {}
+    for comment in own:
+        marker = FINDING_MARKER.search(comment["body"]) if comment["thread"] == comment["id"] else None
+        if marker:
+            marked.setdefault(int(marker[1]), comment)
+    if holder and not state:
+        notes.append("the state comment was unreadable: this is a full round, and finding numbers continue")
+    elif not holder and marked:
+        notes.append("the state comment was deleted: this is a full round, and finding numbers continue")
+    state = state or states.new_state()
+    state["identity"] = identity
+
+    known = {finding["id"]: finding for finding in state["findings"]}
+    adoptions = []
+    for number, comment in sorted(marked.items()):
+        finding = known.get(f"F{number}")
+        if finding and not finding["commentId"]:
+            finding.update({"commentId": comment["id"], "threadId": comment["thread"]})
+        elif not finding:
+            record = adopted(comment, number, len(state["rounds"]) + 1, repo)
+            if record:
+                state["findings"].append(record)
+                adoptions.append(record["id"])
+    state["findings"].sort(key=lambda finding: int(finding["id"][1:]))
+    state["nextFindingNumber"] = max([state["nextFindingNumber"], *(number + 1 for number in marked)])
+    if adoptions:
+        notes.append(f"adopted {', '.join(adoptions)} from the bot's comments, which the state did not record")
+    return {"identity": identity, "pr": pr, "state": state, "comment": holder and holder["id"],
+            "reasons": reasons, "notes": notes}
+
+
+def validated(directory, limit):
+    """Return the payload, the state, the gate, and the notes of a dry-run directory, or raise Rejected.
+
+    The directory may come from a job in which a model read untrusted code, so its schema and its size are
+    checked before anything is sent: every finding comment holds its own marker and no other HTML comment,
+    every anchor is on the round's head, and the gate is the one the state gives.
+    """
+    def check(condition, why):
+        if not condition:
+            raise Rejected(f"payload rejected: {why}")
+
+    files = {}
+    for name in FILES:
+        path = Path(directory) / f"{name}.json"
+        try:
+            check(path.stat().st_size <= MAX_FILE_BYTES, f"{name}.json is over {MAX_FILE_BYTES} bytes")
+            files[name] = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            check(False, f"{name}.json is missing or is not JSON")
+        check(isinstance(files[name], dict), f"{name}.json is not an object")
+    payload, state, decided, report = (files[name] for name in FILES)
+
+    head, number, block = payload.get("head"), payload.get("round"), payload.get("block")
+    check(payload.get("version") == payloads.VERSION and type(number) is int and number > 0, "payload.json has no version 1 round")
+    check(isinstance(head, str) and SHA.fullmatch(head), "the head is not a commit SHA")
+    ids = []
+    if block is not None:
+        check(isinstance(block, dict) and isinstance(block.get("body"), str) and isinstance(block.get("comments"), list),
+              "the block has no body and comments")
+        check(block["body"] == states.one_line(block["body"]) and 0 < len(block["body"]) <= rounds.REASON_CHARS,
+              "the block's body is not one short line")
+        check(0 < len(block["comments"]) <= MAX_BLOCK_COMMENTS, f"the block has no comment, or over {MAX_BLOCK_COMMENTS}")
+        for comment in block["comments"]:
+            check(isinstance(comment, dict) and isinstance(comment.get("anchor"), dict), "a comment has no anchor")
+            finding_id, anchor, body = comment.get("findingId"), comment["anchor"], comment.get("body")
+            check(isinstance(finding_id, str) and re.fullmatch(r"F[1-9]\d*", finding_id) and finding_id not in ids,
+                  "a comment has no finding id of its own")
+            ids.append(finding_id)
+            path = anchor.get("path")
+            check(isinstance(path, str) and 0 < len(path) <= MAX_PATH_CHARS and not path.startswith("/")
+                  and ".." not in path.split("/") and not re.search(r"[\x00-\x1f\x7f]", path), f"{finding_id} has a bad path")
+            check(anchor.get("side") in ("new", "old") and anchor.get("headSha") == head
+                  and type(anchor.get("startLine")) is int and type(anchor.get("line")) is int
+                  and 0 < anchor["startLine"] <= anchor["line"], f"{finding_id} has a bad anchor")
+            check(isinstance(body, str) and len(body) <= limit - ID_ROOM_CHARS, f"the comment of {finding_id} is too long")
+            check(body.count("<!--") == 1 and body.count("-->") == 1 and f"<!-- daedalus-land:{finding_id} -->" in body,
+                  f"the comment of {finding_id} must hold its own marker and no other HTML comment")
+
+    check(state.get("version") == states.VERSION and type(state.get("revision")) is int and state["revision"] > 0
+          and type(state.get("nextFindingNumber")) is int and isinstance(state.get("identity"), str),
+          "state.json is not a state of version 1")
+    findings, history = state.get("findings"), state.get("rounds")
+    check(isinstance(findings, list) and isinstance(history, list) and history and isinstance(history[-1], dict),
+          "state.json has no findings and rounds")
+    for finding in findings:
+        check(isinstance(finding, dict) and isinstance(finding.get("id"), str) and re.fullmatch(r"F[1-9]\d*", finding["id"])
+              and finding.get("state") in OPEN_STATES + CLOSED_STATES and finding.get("severity") in rounds.SEVERITIES
+              and all(key in finding for key in ("commentId", "threadId")), "state.json holds a malformed finding")
+    last = history[-1]
+    check(last.get("n") == number and last.get("head") == head and last.get("posted") == ids,
+          "the state's last round is not the payload's round")
+    check(set(ids) <= {finding["id"] for finding in findings if not finding["commentId"]},
+          "the block holds a finding that the state does not have, or that is posted already")
+
+    reasons = decided.get("reasons")
+    check(isinstance(reasons, list) and len(reasons) <= 20 and all(
+        isinstance(reason, str) and reason == rounds.brief(reason) for reason in reasons), "gate.json has malformed reasons")
+    check(decided == gate.decide(findings, reasons, head) and state.get("gate") == {"state": decided["state"], "head": head}
+          and last.get("complete") is (not reasons), "the gate is not the one the state gives")
+    check(block is None or not reasons, "an incomplete round holds a block")
+    notes = report.get("notes")
+    check(isinstance(notes, list) and len(notes) <= 20 and all(isinstance(note, str) for note in notes),
+          "round.json has malformed notes")
+    return payload, state, decided, [rounds.brief(note) for note in notes]
+
+
+def state_comment(adapter, state, decided, notes):
+    """Return the state comment's body, with each finding id linked to its thread where the forge has room."""
+    plain = states.comment_body(state, decided, notes)
+    links = {finding["id"]: adapter.link(finding["commentId"]) for finding in state["findings"] if finding["commentId"]}
+    visible, marker = plain.rsplit(STATE_MARKER, 1)
+    visible = re.sub(r"\bF\d+\b", lambda found: f"[{found[0]}]({links[found[0]]})" if found[0] in links else found[0], visible)
+    linked = visible + STATE_MARKER + marker
+    return linked if len(linked) <= adapter.comment_limit else plain
+
+
+def close_comments(adapter, identity, before, state, head):
+    """Edit the first line of the comment of each finding that this round closed. No thread is resolved."""
+    was = {finding["id"]: finding["state"] for finding in before["findings"]}
+    for finding in state["findings"]:
+        if was.get(finding["id"]) in OPEN_STATES and finding["state"] in CLOSED_STATES and finding["commentId"]:
+            comment = adapter.read_comment(finding["commentId"])
+            # The id comes from the state: only the bot's own comment with this finding's marker is edited.
+            if comment and comment["author"] == identity and f"<!-- daedalus-land:{finding['id']} -->" in comment["body"]:
+                rest = comment["body"].partition("\n")[2]
+                adapter.edit_comment(comment["id"], f"**{finding['id']} ({finding['severity']})** — "
+                                                    f"{finding['state']} at {head[:7]}\n{rest}")
+
+
+def publish(adapter, directory):
+    """Post the round in a dry-run directory. Return {"posted", "gate", "reasons", "comment"}.
+
+    `posted` is False when the round did not reach the forge: the state was edited by someone else, it
+    changed during the round, or it does not fit in a comment. The gate is then `incomplete`. A directory
+    that is malformed raises Rejected before any request, and a forge failure partway raises ForgeError.
+    """
+    payload, state, decided, notes = validated(directory, adapter.comment_limit)
+    head, block = payload["head"], payload["block"]
+    current = read(adapter)
+    before, reasons = current["state"], list(current["reasons"])
+    if not reasons and state["identity"] != current["identity"]:
+        raise Stop(f"forge identity changed: {states.one_line(state['identity'])} -> {current['identity']}")
+    taken = block and min(int(comment["findingId"][1:]) for comment in block["comments"]) < before["nextFindingNumber"]
+    if not reasons and (before["revision"] != state["revision"] - 1 or taken):
+        reasons.append(f"the state changed during the round (revision {before['revision']} found, "
+                       f"{state['revision'] - 1} expected)")
+        if before["gate"]["head"] == head:
+            # The round that won reviewed this same head, so its status check stands.
+            return {"posted": False, "gate": None, "reasons": reasons, "comment": current["comment"]}
+    room = ID_ROOM_CHARS * len(block["comments"]) if block else 0
+    # shortcut: one size check with a fixed margin, replace with the state budget when it takes a size limit
+    if not reasons and len(states.comment_body(state, decided, notes)) + room > adapter.comment_limit:
+        reasons.append(f"the state does not fit in a comment of {adapter.comment_limit} characters")
+    link = current["comment"] and adapter.link(current["comment"])
+    if reasons:
+        failed = {"state": "incomplete", "head": head, "summary": f"incomplete: {'; '.join(reasons)}",
+                  "blocking": [], "reasons": reasons}
+        adapter.set_status(head, "incomplete", failed["summary"], link)
+        return {"posted": False, "gate": failed, "reasons": reasons, "comment": current["comment"]}
+
+    comment = current["comment"]
+    try:
+        posted = adapter.post_block(head, block) if block else {}
+        for finding in state["findings"]:
+            finding.update(posted.get(finding["id"], {}))
+        close_comments(adapter, current["identity"], before, state, head)
+        body = state_comment(adapter, state, decided, notes)
+        if comment:
+            adapter.edit_comment(comment, body)
+        else:
+            comment = adapter.post_note(body)["id"]
+    except ForgeError as error:
+        # What was posted stays, and the next round adopts it. The head must not look reviewed.
+        try:
+            adapter.set_status(head, "incomplete", "incomplete: the round could not be posted", link)
+        except ForgeError:
+            pass
+        raise ForgeError(f"the round was not posted in full, and the next round adopts what was: {error}", error.status) from None
+    adapter.set_status(head, decided["state"], decided["summary"], adapter.link(comment))
+    return {"posted": True, "gate": decided, "reasons": [], "comment": comment}

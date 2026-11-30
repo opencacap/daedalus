@@ -125,12 +125,16 @@ def plan(repo, target, state, base, head, full):
 
 
 def run_round(repo, target, state, options, runner, workdir):
-    """Run one round on the checkout's HEAD against `target`. `options` has `full`, `budget`, `path`, `spec`."""
+    """Run one round on the checkout's HEAD against `target`.
+
+    `options` has `full`, `budget`, `path`, `spec`, and from a forge `notes` and `reasons`.
+    """
     head = commit(repo, "HEAD")
     base = merge_base(repo, target, head) if head and commit(repo, target) else None
     if not base:
         raise Stop(f"target '{target}' and HEAD share no history, or one of them does not resolve to a commit")
     settings, config_path, notes = config.load(repo, base, head)
+    notes = notes + list(options.get("notes") or [])  # what the forge adapter found when the round started
     state = copy.deepcopy(state)
     number = len(state["rounds"]) + 1
     kind, why, changed = plan(repo, target, state, base, head, options.get("full"))
@@ -150,8 +154,9 @@ def run_round(repo, target, state, options, runner, workdir):
         # shortcut: no finder runs and nothing is rechecked, upgrade when the recheck of open findings lands
         notes = notes + ["this push only removed lines the PR had added: no finder ran, and no open finding was rechecked"]
 
-    calls, reasons, report = [], [], {"findings": []}
-    if prompt:
+    # `reasons` in the options say why the round cannot run at all, such as a state that someone else edited.
+    calls, reasons, report = [], list(options.get("reasons") or []), {"findings": []}
+    if prompt and not reasons:
         report, reasons, fallback = review(runner, prompt, model, budget, path, calls)
         notes = notes + fallback
     cost = sum(call["costUsd"] for call in calls)
