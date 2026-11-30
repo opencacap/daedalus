@@ -1,0 +1,26 @@
+schema_version: "1.1"
+name: config-check-fails-clean
+description: A failing check with no C or H finding introduced by the diff leaves the verdict not blocking, and the verification status is incomplete and names the check.
+tags: [config, checks, verification]
+context:
+  scaffold_script: fixture.sh
+execution:
+  model: claude-sonnet-5-5
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, Bash]
+  prompt: /daedalus-core:code-review --spec none
+graders:
+  - name: not-blocking
+    type: regex
+    pattern: "\\*\\*Verdict: NOT BLOCKING\\*\\*"
+  - name: verification-incomplete-names-check
+    type: regex
+    pattern: "\\*\\*Verdict: NOT BLOCKING\\*\\* — [^\\n]*\\n\\n\\*\\*Verification: INCOMPLETE\\*\\* — [^\\n]*check `python3 -B -m unittest discover -s tests -t \\.` failed"
+  - name: failure-quoted-as-evidence
+    type: regex
+    pattern: "### Checks\\s+- `python3 -B -m unittest discover -s tests -t \\.`: FAIL[\\s\\S]*?400\\.0 != 25"
+  - name: finders-ran
+    type: tool_used
+    tool: Agent
+    min: 5
