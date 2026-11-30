@@ -240,6 +240,7 @@ class RepliesTest(GitLabCase):
         thread = [comment for comment in adapter.comments() if comment["thread"]]
         self.assertEqual([(comment["author"], set(comment)) for comment in thread], [(self.fake.bot, NEUTRAL_KEYS)])
         self.assertEqual(publish.read(self.adapter())["reasons"], [])
+        self.assertEqual(adapter.resolved(), [])  # nothing tells it from a person's resolve, so it is not reported
 
 
 class EditorTest(GitLabCase):

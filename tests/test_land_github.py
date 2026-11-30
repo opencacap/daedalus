@@ -184,7 +184,7 @@ class EditorTest(GitHubCase):
         state = {"version": 1, "revision": revision, "lastReviewedSha": head, "nextFindingNumber": 1,
                  "identity": self.fake.bot, "gate": {"state": "pass", "head": head}, "rounds": rounds, "findings": [],
                  "held": [], "rulings": [], "replyCursor": None}
-        files = {"payload": {"version": 1, "round": revision, "head": head, "block": None}, "state": state,
+        files = {"payload": {"version": 1, "round": revision, "head": head, "block": None, "replies": []}, "state": state,
                  "gate": gate, "round": {"notes": []}}
         out = self.out(f"r{revision}")
         out.mkdir(parents=True)

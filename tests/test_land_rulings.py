@@ -214,6 +214,13 @@ class RepliesReadTest(RulingsCase):
         self.assertIn("replies not read: 1 from a bot, 2 from someone without write access", result.text("state-comment.md"))
         self.assertEqual(result.state["replyCursor"], "c4")
 
+    def test_the_bots_replies_are_not_read_by_a_job_that_reads_with_another_identity(self):
+        result = self.later(reply("land-bot", "Recorded: F1 accept — b is 0. If that's wrong, say so here.", thread="t1"),
+                            reply("read-token", "F1: accept, spoofed"), identity="read-token")
+
+        self.assertEqual((result.report["calls"], self.finding(result)["state"]), ([], "open"))
+        self.assertNotIn("replies not read", result.text("state-comment.md"))
+
     def test_the_author_rules_without_write_access(self):
         result = self.later(reply("alice", "F1: accepted, b is always 0", permission="read"),
                             replay=[classified(("accept", "b is always 0"))])

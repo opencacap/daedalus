@@ -160,7 +160,7 @@ def validated(directory, limit):
         check(isinstance(files[name], dict), f"{name}.json is not an object")
     payload, state, decided, report = (files[name] for name in FILES)
 
-    only(payload, "payload.json", "version", "round", "head", "block")
+    only(payload, "payload.json", "version", "round", "head", "block", "replies")
     head, number, block = payload.get("head"), payload.get("round"), payload.get("block")
     check(payload.get("version") == payloads.VERSION and type(number) is int and number > 0, "payload.json has no version 1 round")
     check(isinstance(head, str) and SHA.fullmatch(head), "the head is not a commit SHA")
@@ -217,11 +217,12 @@ def validated(directory, limit):
     check(decided == gate.decide(findings, reasons, head, ruled) and state.get("gate") == {"state": decided["state"], "head": head}
           and last.get("complete") is (not reasons), "the gate is not the one the state gives")
     check(block is None or not reasons, "an incomplete round holds a block")
-    replies, answered = payload.get("replies", []), []
+    replies, answered = payload["replies"], []
     check(isinstance(replies, list) and not (replies and reasons), "the replies are no list, or an incomplete round holds one")
     for reply in replies:
         # A reply is one line with no HTML comment in it, in the thread of a finding that an earlier round posted.
-        check(isinstance(reply, dict) and reply.get("findingId") in {finding["id"] for finding in findings if finding["commentId"]}
+        only(reply, "a reply", "findingId", "body")
+        check(reply["findingId"] in {finding["id"] for finding in findings if finding["commentId"]}
               and reply["findingId"] not in answered, "a reply is not the only one of a posted finding")
         answered.append(reply["findingId"])
         body = reply.get("body")
@@ -302,7 +303,7 @@ def publish(adapter, directory):
             finding.update(posted.get(finding["id"], {}))
         close_comments(adapter, current["identity"], before, state, head)
         threads = {finding["id"]: finding["threadId"] for finding in before["findings"]}
-        for reply in payload.get("replies", []):
+        for reply in payload["replies"]:
             # The thread comes from the state on the forge, never from the directory.
             if threads.get(reply["findingId"]):
                 adapter.reply(threads[reply["findingId"]], reply["body"])

@@ -524,6 +524,16 @@ class FakeGitLab(FakeGitHub):
         thread["notes"].append(self.note(user, body, user_type, position=thread["notes"][0]["position"]))
         return thread["notes"][-1]
 
+    def replies_in(self, finding_id):
+        return [(n["author"]["username"], n["body"]) for n in self.thread_of(finding_id)["notes"][1:] if not n["system"]]
+
+    def resolve(self, finding_id):
+        for note in self.thread_of(finding_id)["notes"]:
+            note.update(resolved=True, resolved_by=self.user("bob"))
+
+    def delete(self, comment):
+        next(notes for notes in [self.notes, *(t["notes"] for t in self.threads)] if comment in notes).remove(comment)
+
     def outdate(self, finding_id, by):
         """A push by `by` changed the finding's lines: GitLab says so in the thread, and resolves it."""
         thread = self.thread_of(finding_id)

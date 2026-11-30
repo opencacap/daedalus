@@ -169,7 +169,10 @@ def read(state, source, ask, number, reasons):
     out = {"disputes": {}, "users": {}, "full": None, "lines": [], "replies": {}, "labels": []}
     if not source:
         return out
-    identity = source.get("identity") or state["identity"]
+    # The identity that posts is in the state. A job that reads with another credential still must not read
+    # the bot's own replies as someone's ruling, so both identities count as the bot.
+    identity = state["identity"] or source.get("identity")
+    own = {identity, source.get("identity")}
     by_id = {f["id"]: f for f in state["findings"]}
     by_thread = {f["threadId"]: f for f in state["findings"] if f["threadId"]}
     mention = identity and re.compile(rf"(?<![\w-])@{re.escape(identity.removesuffix('[bot]'))}(?![\w-])", re.I)
@@ -177,7 +180,7 @@ def read(state, source, ask, number, reasons):
     # The author filter comes first: nothing else looks at a reply from someone who may not rule.
     kept, ignored, cursor, last, waiting = [], Counter(), source.get("cursor"), state["replyCursor"], False
     for reply in source.get("replies") or []:
-        if reply["author"] == identity:
+        if reply["author"] in own:
             pass  # the bot's own comments are not replies
         elif reply["bot"]:
             ignored["from a bot"] += 1

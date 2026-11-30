@@ -40,6 +40,10 @@ _Avoid_: incremental review, follow-up review, re-review
 A decision on a finding that the pull request's author, or someone with write access, gives in a reply with a reason: `dismiss` (the finding is wrong), `accept` (correct, and the risk is accepted), or `defer` (correct, and handled later). "Fixed" is not a ruling.
 _Avoid_: verdict, resolution, waiver
 
+**Dispute**:
+A reply that argues that a finding is wrong without deciding anything. It sends the finding to a fresh recheck, which may withdraw it. It is not a ruling.
+_Avoid_: rebuttal, objection, pushback
+
 **Gate**:
 The one status of a PR review for the pull request's latest head: `pass`, `blocked`, `incomplete`, or `pending`.
 _Avoid_: verdict, approval, AI gate

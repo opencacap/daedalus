@@ -238,8 +238,22 @@ class GitLab:
         except (TypeError, ValueError):
             raise ForgeError("the reply cursor in the state is not one this adapter wrote") from None
         new = [comment for comment in self.comments() if number(comment) > seen]
-        replies = [{**comment, "permission": "none" if comment["bot"] else self.permission(comment["author"])} for comment in new]
+        replies = [{**comment, "permission": "none" if comment["bot"] else self.permission(comment["author"]),
+                    "cursor": str(number(comment))} for comment in new]
         return replies, str(max([seen, *map(number, new)]))
+
+    def resolved(self):
+        """Return the ids of the threads on code that a person resolved.
+
+        GitLab can resolve a thread by itself when a push changes its lines, under the name of whoever
+        pushed, and it then leaves a note of its own in the thread. Nothing else tells that from a person's
+        resolve, so a resolved thread that holds a note by GitLab is never listed.
+        """
+        with shaped("a discussion"):
+            return [f"discussions/{DISCUSSION.fullmatch(found['id'])[0]}/notes/{int(found['notes'][0]['id'])}"
+                    for found in self.pages(f"{self.mr}/discussions")
+                    if isinstance(found["notes"][0].get("position"), dict) and found["notes"][0].get("resolved") is True
+                    and not any(note.get("system") for note in found["notes"])]
 
     def permission(self, user):
         """Return `write` for Developer and above, `read` for a lower role, else `none`.

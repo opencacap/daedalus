@@ -366,7 +366,7 @@ class PublishSuite:
         # write waits a second after the one before, and the refused one waits as long as the forge said.
         # A forge posts a block in its own number of requests (GitHub: 2, GitLab: 2 drafts and the publish).
         self.assertEqual(self.fake.writes, [*self.fake.FILE_ROUND_WRITES, "state", "state", "status"])
-        sent = sum(request["method"] != "GET" for request in self.fake.requests)
+        sent = sum(bool(request["kind"]) for request in self.fake.requests)  # a query sent with POST is no write
         self.assertEqual(self.sleeps, [1.0] * (sent - 3) + [7, 1.0])
         self.assertEqual(self.fake.state["revision"], 1)
 

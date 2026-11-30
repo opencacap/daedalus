@@ -177,7 +177,7 @@ The driver sends the token only to that API URL and to its GraphQL endpoint (`ht
 | Who edited the state comment | The REST notes API reports no last editor. GraphQL does (`Note.lastEditedBy`), so the driver asks GraphQL, and a state comment that someone else edited makes the round `incomplete` with `state edited by <user>`, as on GitHub. **Not confirmed on a real merge request yet:** that GitLab fills `lastEditedBy` after an edit through the API. It is on the sandbox checklist. When GraphQL cannot answer for the note, the round stops. |
 | Who may give a ruling | A reply's author has `write` with the Developer role or above (access level 30), read from `members/all`, which counts inherited and invited members. Reporter, Planner, and Guest have `read`. |
 | Bots | A user of a project or group access token, by its username, and a user whose `GET /users/:id` says `bot: true`. A note's author has no such field. |
-| A thread that GitLab resolved | GitLab can resolve a thread when a push changes its lines, and it writes a note about that under the name of whoever pushed. The adapter leaves out GitLab's own notes and never reads whether a thread is resolved, so neither is ever a reply or a ruling. |
+| A thread that GitLab resolved | GitLab can resolve a thread when a push changes its lines, and it writes a note about that under the name of whoever pushed. The adapter leaves out GitLab's own notes, so such a note is never a reply or a ruling. A resolved thread that holds a note by GitLab is never reported as resolved either: nothing tells GitLab's resolve from a person's there. Only a resolved thread with no such note gives `F7: thread resolved without a ruling`. |
 | Throttling | The same one write a second, which is GitLab.com's limit of 60 notes a minute. A call that GitLab refuses for its rate is sent again after the `Retry-After` it names. |
 
 The bot never approves, never sends a `reviewer_state` (so never `requested_changes`), never resolves or unresolves a thread (`resolved`, `resolve_discussion`), and never merges. The adapter has no code that builds such a request.
@@ -423,7 +423,7 @@ A finding can have a **dispute**: a reply that argues against it ([Rulings and d
 
 People answer a finding in plain language, with no command syntax. Each round reads the comments on the PR that are newer than the state's reply cursor.
 
-**Who may rule:** the PR's author, and people with write access to the repository. Replies from anyone else and from other bots are not read, and the round report counts them: `replies not read: 1 from a bot, 2 from someone without write access`. The bot's own comments are skipped and not counted.
+**Who may rule:** the PR's author, and people with write access to the repository (on GitLab, the Developer role or above). Replies from anyone else and from other bots are not read, and the round report counts them: `replies not read: 1 from a bot, 2 from someone without write access`. The bot's own comments are skipped and not counted.
 
 **Which finding a reply is about:** a reply in a finding's thread is about that finding. A top-level comment counts only for the `F<n>` ids it names. Other comments are not read.
 
@@ -638,7 +638,7 @@ These are defaults the spec left open. They may change with evidence.
 | A reply with a ruling and no reason from a top-level comment | The bot asks for the reason in the finding's thread. |
 | A request for a full round | A mention of the bot's login by someone who may rule, which the classifier reads as a request for a review of the whole PR. |
 | Two replies of the bot for one finding in one round | Only the last is posted. |
-| Resolved threads | Read with GraphQL `reviewThreads` every round, 100 a page. A resolved thread of an open finding is reported every round. |
+| Resolved threads | Read every round: on GitHub with GraphQL `reviewThreads`, 100 a page, and on GitLab from the discussions. A resolved thread of an open finding is reported every round. On GitLab, a resolved thread that a push outdated is not reported. |
 | Sanitizing | A port of `sanitizeContent` only. It redacts GitHub tokens, and no other secret. |
 | First line of a reopened finding's comment | `**F7 (H)** — reopened at <short head SHA>`. |
 | A full round with no `--spec` | The code review looks for the spec. On `Review stopped: no spec found`, one rerun with `--spec none`. |
