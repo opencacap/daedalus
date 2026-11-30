@@ -30,6 +30,7 @@ FILES = ("payload", "state", "gate", "round")
 # All provisional: see the README.
 MAX_FILE_BYTES = 4 * 1024 * 1024  # one file of a dry-run directory
 MAX_BLOCK_COMMENTS = 300  # new findings in one round
+MAX_COMMENT_CHARS = 10_000  # one finding comment, whatever the forge takes
 MAX_PATH_CHARS = 1024
 
 
@@ -143,6 +144,10 @@ def validated(directory, limit):
         if not condition:
             raise Rejected(f"payload rejected: {why}")
 
+    def only(value, where, *names):
+        """An unknown key is rejected: no adapter may come to post a field that nothing here checked."""
+        check(isinstance(value, dict) and sorted(value) == sorted(names), f"{where} must have exactly the keys {', '.join(names)}")
+
     files = {}
     for name in FILES:
         path = Path(directory) / f"{name}.json"
@@ -154,18 +159,21 @@ def validated(directory, limit):
         check(isinstance(files[name], dict), f"{name}.json is not an object")
     payload, state, decided, report = (files[name] for name in FILES)
 
+    only(payload, "payload.json", "version", "round", "head", "block")
     head, number, block = payload.get("head"), payload.get("round"), payload.get("block")
     check(payload.get("version") == payloads.VERSION and type(number) is int and number > 0, "payload.json has no version 1 round")
     check(isinstance(head, str) and SHA.fullmatch(head), "the head is not a commit SHA")
     ids = []
     if block is not None:
+        only(block, "the block", "body", "comments")
         check(isinstance(block, dict) and isinstance(block.get("body"), str) and isinstance(block.get("comments"), list),
               "the block has no body and comments")
         check(block["body"] == states.one_line(block["body"]) and 0 < len(block["body"]) <= rounds.REASON_CHARS,
               "the block's body is not one short line")
         check(0 < len(block["comments"]) <= MAX_BLOCK_COMMENTS, f"the block has no comment, or over {MAX_BLOCK_COMMENTS}")
         for comment in block["comments"]:
-            check(isinstance(comment, dict) and isinstance(comment.get("anchor"), dict), "a comment has no anchor")
+            only(comment, "a comment", "findingId", "anchor", "body")
+            only(comment["anchor"], "an anchor", "path", "side", "startLine", "line", "headSha")
             finding_id, anchor, body = comment.get("findingId"), comment["anchor"], comment.get("body")
             check(isinstance(finding_id, str) and re.fullmatch(r"F[1-9]\d*", finding_id) and finding_id not in ids,
                   "a comment has no finding id of its own")
@@ -176,7 +184,8 @@ def validated(directory, limit):
             check(anchor.get("side") in ("new", "old") and anchor.get("headSha") == head
                   and type(anchor.get("startLine")) is int and type(anchor.get("line")) is int
                   and 0 < anchor["startLine"] <= anchor["line"], f"{finding_id} has a bad anchor")
-            check(isinstance(body, str) and len(body) <= limit - states.ID_ROOM_CHARS, f"the comment of {finding_id} is too long")
+            check(isinstance(body, str) and len(body) <= min(MAX_COMMENT_CHARS, limit - states.ID_ROOM_CHARS),
+                  f"the comment of {finding_id} is too long")
             check(body.count("<!--") == 1 and body.count("-->") == 1 and f"<!-- daedalus-land:{finding_id} -->" in body,
                   f"the comment of {finding_id} must hold its own marker and no other HTML comment")
 

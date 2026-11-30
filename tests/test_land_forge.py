@@ -373,9 +373,8 @@ class PublishSuite:
     def test_a_malformed_or_oversized_payload_is_rejected_before_any_request(self):
         self.push(**{"src/app.py": numbered(20) + ADDED})
         self.review("r1", replay=[recorded(core_report(finding(line="22")))])
-        limit = self.adapter().comment_limit
         self.fake.requests.clear()
-        original = {name: (self.out("r1") / name).read_text(encoding="utf-8") for name in ("payload.json", "gate.json")}
+        original ={name: (self.out("r1") / name).read_text(encoding="utf-8") for name in ("payload.json", "gate.json")}
 
         def comment(payload):
             return payload["block"]["comments"][0]
@@ -389,8 +388,15 @@ class PublishSuite:
             "an anchor on another commit": ("payload.json", lambda payload: comment(payload)["anchor"].update(headSha="0" * 40)),
             "a path out of the repository": ("payload.json", lambda payload: comment(payload)["anchor"].update(path="../x")),
             "a body over the forge's limit": ("payload.json", lambda payload: comment(payload).update(
-                body=comment(payload)["body"] + "x" * limit)),
+                body=comment(payload)["body"] + "x" * 70000)),
+            "a body over the limit of one comment, under the forge's": ("payload.json", lambda payload: comment(payload).update(
+                body=comment(payload)["body"] + "x" * publish.MAX_COMMENT_CHARS)),
             "a block body of several lines": ("payload.json", lambda payload: payload["block"].update(body="Round 1\n\n/approve")),
+            "an unknown key in the payload": ("payload.json", lambda payload: payload.update(event="APPROVE")),
+            "an unknown key in the block": ("payload.json", lambda payload: payload["block"].update(event="REQUEST_CHANGES")),
+            "an unknown key in a comment": ("payload.json", lambda payload: comment(payload).update(resolved=True)),
+            "an unknown key in an anchor": ("payload.json", lambda payload: comment(payload)["anchor"].update(commitId="0" * 40)),
+            "an unknown key in the gate": ("gate.json", lambda gate: gate.update(conclusion="success")),
             "a gate that the state does not give": ("gate.json", lambda gate: gate.update(
                 state="pass", summary="pass: 0 blocking, 0 non-blocking open", blocking=[])),
             "a gate summary that the state does not give": ("gate.json", lambda gate: gate.update(summary="blocked: see elsewhere")),

@@ -1,0 +1,113 @@
+# daedalus-land on GitLab CI: one review round per merge request pipeline, in two jobs.
+#
+# Add these jobs to your .gitlab-ci.yml, with the two stages among your own. Setup, variables, and the
+# sandbox checklist are in the daedalus-land README, section "CI".
+#
+#   daedalus-land-review   holds a `read_api` token and the model credential. It runs the model on the
+#                          merge request's code and keeps the round as an artifact.
+#   daedalus-land-publish  holds the bot's write token and runs no model. It checks the artifact, posts
+#                          the round, and sets the `daedalus-land` status.
+#
+# A round runs on each push to a merge request and on "Run pipeline" in the merge request. GitLab starts
+# no pipeline for a comment, so a ruling takes effect at the next push or manual run.
+#
+# Lines marked WIRING name driver options that are specified and not built yet, and the GitLab adapter
+# is not built either. Until they are, this file is a template and not a working pipeline.
+stages:
+  - review
+  - publish
+
+variables:
+  # Pin: replace `main` with a release tag or a commit SHA of opencacap/daedalus that you have read.
+  DAEDALUS_REF: main
+  DAEDALUS_DIR: /opt/daedalus
+  CLAUDE_CODE_VERSION: "2.1.326"
+  DAEDALUS_LAND_BUDGET:
+    description: Budget for this daedalus-land round in USD. Empty for the config's budget.
+    value: ""
+
+.daedalus-land:
+  image: python:3.13-slim
+  rules:
+    # Merge request pipelines only. No round for a draft, or for a merge request from a fork.
+    - if: >-
+        $CI_PIPELINE_SOURCE == "merge_request_event"
+        && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_MERGE_REQUEST_PROJECT_ID
+        && $CI_MERGE_REQUEST_DRAFT != "true"
+  # One round at a time on a merge request.
+  resource_group: daedalus-land-$CI_MERGE_REQUEST_IID
+  interruptible: false  # a round is never cancelled
+  timeout: 30 minutes
+  variables:
+    GIT_DEPTH: "0"  # a delta round needs the last reviewed head and the merge base
+  before_script:
+    - apt-get update --quiet
+    - apt-get install --yes --no-install-recommends ca-certificates curl git
+    # The driver and the plugins come from the pinned ref, never from the merge request.
+    - git init --quiet "$DAEDALUS_DIR"
+    - git -C "$DAEDALUS_DIR" fetch --quiet --depth 1 https://github.com/opencacap/daedalus.git "$DAEDALUS_REF"
+    - git -C "$DAEDALUS_DIR" checkout --quiet FETCH_HEAD
+    - git fetch --quiet origin "+refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME:refs/remotes/origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+    # A round runs on the merge request's head. A merged results pipeline checks out the merge commit.
+    - git checkout --quiet --detach "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    # The runner may keep the job token in the remote's URL, and the model can read .git/config.
+    - git remote set-url origin "$CI_PROJECT_URL.git"
+    - MR_URL="$CI_MERGE_REQUEST_PROJECT_URL/-/merge_requests/$CI_MERGE_REQUEST_IID"
+
+daedalus-land-review:
+  extends: .daedalus-land
+  stage: review
+  # Project variables that this job reads, both masked:
+  #   ANTHROPIC_API_KEY           the model credential. Never CLAUDE_CODE_OAUTH_TOKEN. For Bedrock or Vertex
+  #                               through OIDC, declare `id_tokens` here and set CLAUDE_CODE_USE_BEDROCK
+  #                               or CLAUDE_CODE_USE_VERTEX.
+  #   DAEDALUS_LAND_GL_READ_TOKEN a token with the `read_api` scope only. The job token cannot read what
+  #                               a round needs. WIRING: the name is provisional, and so is
+  #                               DAEDALUS_LAND_BOT, the bot's username, by which the review phase finds
+  #                               the bot's state comment.
+  # This job declares no environment, so it never gets the write token.
+  script:
+    # The review runs its shell commands in Claude Code's sandbox, which needs these two packages. The
+    # runner must let bubblewrap create a user namespace: see the checklist in the README.
+    - apt-get install --yes --no-install-recommends bubblewrap socat
+    - curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
+    - export PATH="$HOME/.local/bin:$PATH"
+    # The round is written outside the checkout, where the model's shell commands cannot write, and
+    # copied into it for the artifact once the model has stopped. The copy replaces whatever the merge
+    # request keeps under that name, so the artifact holds the driver's files only. The job token stays
+    # out of the model's environment.
+    # WIRING: `--phase review` writes the round and posts nothing, and it passes `--no-checks` to the
+    # code review.
+    - >-
+      env --unset=CI_JOB_TOKEN --unset=CI_REPOSITORY_URL --unset=CI_REGISTRY_PASSWORD
+      --unset=CI_DEPENDENCY_PROXY_PASSWORD
+      python3 "$DAEDALUS_DIR/plugins/daedalus-land/driver/land.py" "$MR_URL"
+      --phase review --dry-run /opt/daedalus-land-round
+      --target "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+      ${DAEDALUS_LAND_BUDGET:+--budget "$DAEDALUS_LAND_BUDGET"}
+    - rm -rf "$CI_PROJECT_DIR/daedalus-land-round"
+    - cp -R /opt/daedalus-land-round "$CI_PROJECT_DIR/daedalus-land-round"
+  artifacts:
+    paths:
+      - daedalus-land-round/
+    expire_in: 1 day
+
+daedalus-land-publish:
+  extends: .daedalus-land
+  stage: publish
+  needs:
+    - job: daedalus-land-review
+      artifacts: true
+  # The write token is a CI/CD variable scoped to this environment (`token: env:DAEDALUS_LAND_GL_TOKEN`
+  # in the config), and only this job declares the environment. `access` starts no deployment.
+  environment:
+    name: daedalus-land
+    action: access
+  script:
+    # WIRING: `--phase publish` checks the directory as untrusted input, reads the state again, posts
+    # the round, and sets the status. It calls no model. Exit status 1 means the round ran and could
+    # not be posted: the job fails.
+    - >-
+      python3 "$DAEDALUS_DIR/plugins/daedalus-land/driver/land.py" "$MR_URL"
+      --phase publish --dry-run "$CI_PROJECT_DIR/daedalus-land-round"
+      --target "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
