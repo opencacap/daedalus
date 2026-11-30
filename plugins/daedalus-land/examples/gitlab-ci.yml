@@ -11,8 +11,8 @@
 # A round runs on each push to a merge request and on "Run pipeline" in the merge request. GitLab starts
 # no pipeline for a comment, so a ruling takes effect at the next push or manual run.
 #
-# Lines marked WIRING name driver options that are specified and not built yet, and the GitLab adapter
-# is not built either. Until they are, this file is a template and not a working pipeline.
+# The driver has no GitLab adapter yet, so this file is a template and not a working pipeline. The lines
+# marked WIRING are the ones that depend on the adapter.
 stages:
   - review
   - publish
@@ -52,19 +52,20 @@ variables:
     - git checkout --quiet --detach "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
     # The runner may keep the job token in the remote's URL, and the model can read .git/config.
     - git remote set-url origin "$CI_PROJECT_URL.git"
+    # WIRING: the form of a merge request URL that the GitLab adapter takes.
     - MR_URL="$CI_MERGE_REQUEST_PROJECT_URL/-/merge_requests/$CI_MERGE_REQUEST_IID"
 
 daedalus-land-review:
   extends: .daedalus-land
   stage: review
-  # Project variables that this job reads, both masked:
-  #   ANTHROPIC_API_KEY           the model credential. Never CLAUDE_CODE_OAUTH_TOKEN. For Bedrock or Vertex
-  #                               through OIDC, declare `id_tokens` here and set CLAUDE_CODE_USE_BEDROCK
-  #                               or CLAUDE_CODE_USE_VERTEX.
-  #   DAEDALUS_LAND_GL_READ_TOKEN a token with the `read_api` scope only. The job token cannot read what
-  #                               a round needs. WIRING: the name is provisional, and so is
-  #                               DAEDALUS_LAND_BOT, the bot's username, by which the review phase finds
-  #                               the bot's state comment.
+  # Project variables that this job reads:
+  #   ANTHROPIC_API_KEY           masked. The model credential. Never CLAUDE_CODE_OAUTH_TOKEN. For Bedrock
+  #                               or Vertex through OIDC, declare `id_tokens` here and set
+  #                               CLAUDE_CODE_USE_BEDROCK or CLAUDE_CODE_USE_VERTEX.
+  #   DAEDALUS_LAND_GL_READ_TOKEN masked. A token with the `read_api` scope only. The job token cannot
+  #                               read what a round needs.
+  #   DAEDALUS_LAND_BOT           the bot's username: the read token is another identity, and the state
+  #                               is the bot's note.
   # This job declares no environment, so it never gets the write token.
   script:
     # The review runs its shell commands in Claude Code's sandbox, which needs these two packages. The
@@ -76,13 +77,15 @@ daedalus-land-review:
     # copied into it for the artifact once the model has stopped. The copy replaces whatever the merge
     # request keeps under that name, so the artifact holds the driver's files only. The job token stays
     # out of the model's environment.
-    # WIRING: `--phase review` writes the round and posts nothing, and it passes `--no-checks` to the
-    # code review.
+    # `--phase review` writes the round and posts nothing, and it passes `--no-checks` to the code
+    # review. It reads the merge request with the token that `--read-credential` names, and never with
+    # the credential of the config.
     - >-
       env --unset=CI_JOB_TOKEN --unset=CI_REPOSITORY_URL --unset=CI_REGISTRY_PASSWORD
       --unset=CI_DEPENDENCY_PROXY_PASSWORD
       python3 "$DAEDALUS_DIR/plugins/daedalus-land/driver/land.py" "$MR_URL"
       --phase review --dry-run /opt/daedalus-land-round
+      --read-credential env:DAEDALUS_LAND_GL_READ_TOKEN --bot "$DAEDALUS_LAND_BOT"
       --target "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
       ${DAEDALUS_LAND_BUDGET:+--budget "$DAEDALUS_LAND_BUDGET"}
     - rm -rf "$CI_PROJECT_DIR/daedalus-land-round"
@@ -98,15 +101,16 @@ daedalus-land-publish:
   needs:
     - job: daedalus-land-review
       artifacts: true
-  # The write token is a CI/CD variable scoped to this environment (`token: env:DAEDALUS_LAND_GL_TOKEN`
-  # in the config), and only this job declares the environment. `access` starts no deployment.
+  # The write token is a CI/CD variable scoped to this environment, and only this job declares the
+  # environment. `access` starts no deployment.
+  # WIRING: the config keys of the GitLab credential (`token: env:DAEDALUS_LAND_GL_TOKEN` in the spec).
   environment:
     name: daedalus-land
     action: access
   script:
-    # WIRING: `--phase publish` checks the directory as untrusted input, reads the state again, posts
-    # the round, and sets the status. It calls no model. Exit status 1 means the round ran and could
-    # not be posted: the job fails.
+    # `--phase publish` checks the directory as untrusted input, reads the state again, posts the
+    # round, and sets the status. It calls no model. Exit status 1 means the round ran and could not
+    # be posted: the job fails.
     - >-
       python3 "$DAEDALUS_DIR/plugins/daedalus-land/driver/land.py" "$MR_URL"
       --phase publish --dry-run "$CI_PROJECT_DIR/daedalus-land-round"
