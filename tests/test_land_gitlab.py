@@ -39,7 +39,7 @@ class CommandLineTest(GitLabCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.fake.writes, ["status", "block", "state", "status"])
         self.assertEqual(self.fake.statuses, [(head, "pending", "pending: a review round is running"),
-                                              (head, "failing", "blocked: 1 blocking (F1 H)")])
+                                              (head, "failing", "blocked: 1 blocking (F1 H)" + self.fake.RULINGS_HINT)])
         self.assertEqual(self.fake.status_posts[-1]["name"], "daedalus-land")
         self.assertIn(self.fake.url + "#note_", self.fake.status_posts[-1]["target_url"])
         self.assertIn(f"Posted to {self.fake.url}#note_", done.stdout)

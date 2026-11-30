@@ -33,7 +33,6 @@ class FailureCase(RoundCase):
 class IncompleteRoundTest(FailureCase):
     def test_each_failure_makes_the_round_incomplete_without_advancing(self):
         failures = {
-            "budget exceeded ($15.20 of $15.00)": [recorded(cost=15.2, error="budget")],
             "usage limit, resets at 2026-12-01T15:45:00Z": [
                 recorded(cost=0.4, error="usage-limit", detail="2026-12-01T15:45:00Z")
             ],
@@ -61,6 +60,14 @@ class IncompleteRoundTest(FailureCase):
                 self.assertEqual(result.state["findings"], [])
                 self.assertIsNone(result.payload["block"])
                 self.assertEqual(record["cost"], sum(entry["cost"] for entry in replay))
+
+    def test_a_round_over_budget_is_incomplete_and_says_how_to_raise_the_budget_for_one_run(self):
+        result = self.later(replay=[recorded(cost=15.2, error="budget")])
+
+        self.assertEqual(result.gate["reasons"], ["budget exceeded ($15.20 of $15.00)"])
+        self.assertEqual(result.gate["summary"], "incomplete: budget exceeded ($15.20 of $15.00); "
+                                                 "raise the budget for one run with `--budget`")
+        self.assertEqual((result.gate["state"], result.state["lastReviewedSha"]), ("incomplete", self.reviewed))
 
     def test_a_long_reason_from_the_model_is_cut(self):
         stopped = {"version": 1, "status": "stopped", "reason": "Review stopped: " + "too long " * 200}

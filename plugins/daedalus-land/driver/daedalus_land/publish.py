@@ -132,8 +132,10 @@ def read(adapter, repo=None, identity=None):
             "reasons": reasons, "notes": notes}
 
 
-def validated(directory, limit):
+def validated(directory, limit, hints=None):
     """Return the payload, the state, the gate, and the notes of a dry-run directory, or raise Rejected.
+
+    `hints` are the forge adapter's, with which the round decided its gate.
 
     The directory may come from a job in which a model read untrusted code, so its schema and its size are
     checked before anything is sent: every finding comment holds its own marker and no other HTML comment,
@@ -212,7 +214,7 @@ def validated(directory, limit):
         isinstance(ruling, dict) and ruling.get("kind") in (*RULINGS, "reopen") and all(
             isinstance(ruling.get(key), str) and ruling[key] == brief(ruling[key]) for key in ("findingId", "reason", "user"))
         for ruling in ruled), "state.json holds a malformed ruling")
-    check(decided == gate.decide(findings, reasons, head, ruled) and state.get("gate") == {"state": decided["state"], "head": head}
+    check(decided == gate.decide(findings, reasons, head, ruled, hints) and state.get("gate") == {"state": decided["state"], "head": head}
           and last.get("complete") is (not reasons), "the gate is not the one the state gives")
     check(block is None or not reasons, "an incomplete round holds a block")
     replies, answered = payload["replies"], []
@@ -232,12 +234,14 @@ def validated(directory, limit):
     return payload, state, decided, [brief(note) for note in notes]
 
 
-def state_comment(adapter, state, decided, notes):
+def state_comment(adapter, state, decided, notes, post=None):
     """Return the state comment's body, with each finding id linked to its thread where the forge has room."""
-    plain = states.comment_body(state, decided, notes)
+    plain = states.comment_body(state, decided, notes, post)
     links = {finding["id"]: adapter.link(finding["commentId"]) for finding in state["findings"] if finding["commentId"]}
     visible, marker = plain.rsplit(STATE_MARKER, 1)
-    visible = re.sub(r"\bF\d+\b", lambda found: f"[{found[0]}]({links[found[0]]})" if found[0] in links else found[0], visible)
+    # The first alternative takes the line of the icon and the badge whole, so nothing in a URL becomes a link.
+    visible = re.sub(r"^(?:<img |!\[\]\().*$|\bF\d+\b",
+                     lambda found: f"[{found[0]}]({links[found[0]]})" if found[0] in links else found[0], visible, flags=re.M)
     linked = visible + STATE_MARKER + marker
     return linked if len(linked) <= adapter.comment_limit else plain
 
@@ -259,15 +263,17 @@ def close_comments(adapter, identity, before, state, head):
                                                     f"{new if new in CLOSED_STATES else 'reopened'} at {head[:7]}\n{rest}")
 
 
-def publish(adapter, directory):
+def publish(adapter, directory, post=None):
     """Post the round in a dry-run directory. Return {"posted", "gate", "reasons", "comment"}.
+
+    `post` is the `post` section of the config, for the icon and the badge of the state comment.
 
     `posted` is False when the round did not reach the forge: the state was edited by someone else, it
     changed during the round, or it does not fit in a comment. The gate is then `incomplete`. A directory
     that is malformed raises Rejected before any request, and a forge failure partway raises ForgeError.
     A directory for a commit that is not one of this PR's raises Rejected before any write.
     """
-    payload, state, decided, notes = validated(directory, adapter.comment_limit)
+    payload, state, decided, notes = validated(directory, adapter.comment_limit, adapter.hints)
     # The block, the state, and the status check all go to `head`, the one commit that `validated` checked.
     head, block = payload["head"], payload["block"]
     current = read(adapter)
@@ -289,7 +295,7 @@ def publish(adapter, directory):
         # The round sized its state for this limit. The directory is not trusted, so it is measured again
         # here, and a state that would still have to lose a held finding or a round is refused.
         room = states.ID_ROOM_CHARS * len(block["comments"]) if block else 0
-        if len(states.comment_body(state, decided, notes)) > adapter.comment_limit - room:
+        if len(states.comment_body(state, decided, notes, post)) > adapter.comment_limit - room:
             reasons.append(f"the state does not fit in a comment of {adapter.comment_limit} characters")
     link = current["comment"] and adapter.link(current["comment"])
     if reasons:
@@ -309,7 +315,7 @@ def publish(adapter, directory):
             # The thread comes from the state on the forge, never from the directory.
             if threads.get(reply["findingId"]):
                 adapter.reply(threads[reply["findingId"]], reply["body"])
-        body = state_comment(adapter, state, decided, notes)
+        body = state_comment(adapter, state, decided, notes, post)
         if comment:
             adapter.edit_comment(comment, body)
         else:

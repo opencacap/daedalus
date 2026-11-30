@@ -6,6 +6,9 @@ type, with a file-level comment as the fallback. Nothing here knows a forge.
 from .state import finding_marker, neutral, one_line
 
 VERSION = 1
+# The code review lists such a finding under `needs-human`: its verifier answered UNCERTAIN.
+UNCERTAIN = ("_Not confirmed: the code review could not tell whether this finding is right (verdict `UNCERTAIN`). "
+             "A person should check it._")
 
 
 def anchor(finding, head):
@@ -18,6 +21,7 @@ def comment_body(record, reported):
     """Return a finding's comment. Its first line is the state line, which the bot edits when the finding closes.
 
     The finding's text comes from a model, so the only HTML comment in the body is the finding's own marker.
+    A finding that the code review could not confirm says so: it is posted, and it blocks at C or H, like any other.
     """
     parts = [
         f"**{record['id']} ({record['severity']})** — {one_line(reported.get('title') or record['claim'])}",
@@ -25,6 +29,8 @@ def comment_body(record, reported):
         "",
         neutral(record["claim"]),
     ]
+    if reported.get("section") == "needs-human" or reported.get("verdict") == "UNCERTAIN":
+        parts += ["", UNCERTAIN]
     for label, key in (("Failure", "failure"), ("Fix", "fix"), ("Rule", "rule")):
         if reported.get(key):
             parts += ["", f"**{label}:** {neutral(reported[key])}"]

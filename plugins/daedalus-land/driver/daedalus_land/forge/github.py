@@ -21,6 +21,7 @@ THREADS_QUERY = ("query($owner: String!, $repo: String!, $number: Int!, $after: 
                  "reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } "
                  "nodes { isResolved comments(first: 1) { nodes { databaseId } } } } } } }")
 COMMENT_LIMIT = 65536
+HINTS = {"budget": "the `budget` input of Run workflow"}  # the example workflow's way to raise the budget
 STATUS_CONTEXT = "daedalus-land"
 STATUS_CHARS = 140
 STATUS = {"pending": "pending", "pass": "success", "blocked": "failure", "incomplete": "failure"}
@@ -86,7 +87,7 @@ def hunks(patch):
 
 
 class GitHub:
-    comment_limit = COMMENT_LIMIT
+    comment_limit, hints = COMMENT_LIMIT, HINTS
 
     def __init__(self, api, web, owner, repo, number, secret, app_id, client, now=time.time):
         self.api, self.client, self.now = api, client, now

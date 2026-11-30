@@ -190,7 +190,7 @@ class PublishSuite:
         self.assertEqual([(c["path"], c["line"], c["level"]) for c in block["comments"]],
                          [("src/app.py", 22, "line"), ("src/app.py", 21, "line")])
         self.assertIn("<!-- daedalus-land:F1 -->", block["comments"][0]["body"])
-        self.assertEqual(self.fake.statuses, [(first.payload["head"], "failing", "blocked: 1 blocking (F1 H)")])
+        self.assertEqual(self.fake.statuses, [(first.payload["head"], "failing", "blocked: 1 blocking (F1 H)" + self.fake.RULINGS_HINT)])
 
     def test_the_state_on_the_forge_records_each_finding_with_its_comment(self):
         first = self.first_round()
@@ -351,7 +351,7 @@ class PublishSuite:
         self.assertTrue(adopted["commentId"])
         self.assertEqual(self.fake.state["nextFindingNumber"], 2)
         self.assertIn("adopted F1", " ".join(second.report["notes"]))
-        self.assertEqual(self.fake.statuses[-1], (head, "failing", "blocked: 1 blocking (F1 H)"))
+        self.assertEqual(self.fake.statuses[-1], (head, "failing", "blocked: 1 blocking (F1 H)" + self.fake.RULINGS_HINT))
 
     def test_a_finding_that_closes_gets_its_first_line_edited(self):
         self.first_round(finding(line="22", title="add subtracts"))
@@ -424,6 +424,28 @@ class PublishSuite:
                 self.assertEqual(self.fake.requests, [])
                 (self.out("r1") / file).write_text(original[file], encoding="utf-8")
 
+    def test_a_round_over_budget_says_how_to_raise_the_budget_for_one_run_on_this_forge(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+
+        self.round("r1", replay=[recorded(cost=20.5, error="budget")])
+
+        self.assertIn("## PR review: incomplete: budget exceeded ($20.50 of $20.00); raise the budget for one run with "
+                      f"`--budget`{self.fake.BUDGET_HINT}\n", self.fake.state_body)
+        self.assertEqual(self.fake.statuses[-1][1], "failing")
+
+    def test_the_state_comment_shows_the_icon_and_the_badge_that_the_config_names(self):
+        post = {"iconUrl": "https://example.com/icon.png", "badgeUrl": "https://example.com/badge/F1.svg"}
+        self.repo = self.fixture("styled", {"forge": self.fake.settings, "post": post})
+        header = '<img src="https://example.com/icon.png" alt="" height="20"> ![](https://example.com/badge/F1.svg)\n\n'
+
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+
+        done = self.land(replay=[recorded(core_report(finding(line="22")))])
+
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # The id in the summary links to its thread, and the same letters in the badge's URL stay as they are.
+        self.assertTrue(self.fake.state_body.startswith(header + "## PR review: blocked: 1 blocking ([F1]("), self.fake.state_body[:300])
+
     def test_a_round_sizes_its_state_for_the_forges_comment_limit(self):
         limit = self.adapter().comment_limit
         self.push(**{"src/app.py": numbered(20) + ADDED})
@@ -456,7 +478,7 @@ class PublishSuite:
 
         self.assertTrue(outcome["posted"])
         self.assertEqual(self.fake.blocks[0]["head"], first)
-        self.assertEqual(self.fake.statuses, [(first, "failing", "blocked: 1 blocking (F1 H)")])
+        self.assertEqual(self.fake.statuses, [(first, "failing", "blocked: 1 blocking (F1 H)" + self.fake.RULINGS_HINT)])
 
     def test_a_state_too_large_for_a_comment_makes_the_round_incomplete(self):
         self.push(**{"src/app.py": numbered(20) + ADDED})
@@ -632,7 +654,7 @@ class PhaseSuite:
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertFalse(called.exists())
         self.assertEqual(self.fake.writes, ["block", "state", "status"])
-        self.assertEqual(self.fake.statuses, [(head, "failing", "blocked: 1 blocking (F1 H)")])
+        self.assertEqual(self.fake.statuses, [(head, "failing", "blocked: 1 blocking (F1 H)" + self.fake.RULINGS_HINT)])
         self.assertEqual((self.fake.state["revision"], self.fake.state["identity"]), (1, self.fake.bot))
         self.assertIn("blocked: 1 blocking (F1 H)", done.stdout)
         self.assertIn("Posted to ", done.stdout)

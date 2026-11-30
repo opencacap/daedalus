@@ -77,6 +77,8 @@ class FakeGitHub:
     AMBIENT = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN")  # where other tools look for a credential
     FORBIDDEN = (r"/merge$", r"/dismissals$", r"/reviews/\d+/events$", r"/requested_reviewers$", r"/approve")
     FILE_ROUND_WRITES = ("block", "comment")  # the writes that post a block with one comment on a file
+    RULINGS_HINT = ""  # what a blocked gate adds on this forge: a reply starts a round on GitHub
+    BUDGET_HINT = ", or with the `budget` input of Run workflow"  # how CI raises the budget for one run
 
     def __init__(self, bot="land-bot", bot_type="User"):
         self.owner, self.repo, self.number = "acme", "widgets", 7
@@ -475,6 +477,8 @@ class FakeGitLab(FakeGitHub):
     AMBIENT = ("GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "CI_JOB_TOKEN")
     FORBIDDEN = (r"/merge$", r"/(un)?approve$", r"/approvals$", r"/reset_approvals$")
     FILE_ROUND_WRITES = ("block",)
+    RULINGS_HINT = "; on GitLab, a ruling or a dispute in a reply takes effect at the next push or manual pipeline run"
+    BUDGET_HINT = ", or with the pipeline variable `DAEDALUS_LAND_BUDGET`"
     NOTES_PER_MINUTE = 60
 
     def __init__(self, bot="land-bot"):

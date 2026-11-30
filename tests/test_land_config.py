@@ -151,6 +151,11 @@ class ConfigFormatTest(ConfigCase):
             "budget: 5\n": "docs/agents/pr-review.yml: `budget` must be a mapping",
             "path: fast\n": "docs/agents/pr-review.yml: `path` must be workflow or skill",
             "models:\n  judge: 5\n": "docs/agents/pr-review.yml: `models.judge` must be a string",
+            "post:\n  language: ja\n": "docs/agents/pr-review.yml: `post.language` must be en: the bot's own text has no "
+                                       "other language yet",
+            "post:\n  badgeUrl: http://example.com/b.svg\n": "docs/agents/pr-review.yml: `post.badgeUrl` must be an https URL",
+            "post:\n  iconUrl: https://example.com/i.png?a=(1)\n": "docs/agents/pr-review.yml: `post.iconUrl` must be an https URL",
+            "post:\n  iconUrl: 5\n": "docs/agents/pr-review.yml: `post.iconUrl` must be an https URL",
         }
         for number, (text, message) in enumerate(rejected.items()):
             with self.subTest(config=text):

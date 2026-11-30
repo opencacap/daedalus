@@ -22,6 +22,9 @@ USERNAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
 TOKEN_BOT = re.compile(r"(?:project|group)_\d+_bot\w*")  # the user of a project or group access token
 EDITOR_QUERY = "query($id: NoteID!) { note(id: $id) { lastEditedBy { username } } }"
 COMMENT_LIMIT = 1000000
+# GitLab starts no pipeline for a comment, and the example CI file reads the budget from a variable.
+HINTS = {"rulings": "on GitLab, a ruling or a dispute in a reply takes effect at the next push or manual pipeline run",
+         "budget": "the pipeline variable `DAEDALUS_LAND_BUDGET`"}
 STATUS_NAME = "daedalus-land"
 STATUS_CHARS = 255
 STATUS = {"pending": "pending", "pass": "success", "blocked": "failed", "incomplete": "failed"}
@@ -112,7 +115,7 @@ def number(comment):
 
 
 class GitLab:
-    comment_limit = COMMENT_LIMIT
+    comment_limit, hints = COMMENT_LIMIT, HINTS
 
     def __init__(self, api, web, project, number, token, client):
         self.api, self.client, self.token = api, client, token

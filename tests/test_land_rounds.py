@@ -47,6 +47,18 @@ class FullRoundTest(RoundCase):
         self.assertTrue(comment["body"].startswith("**F1 (H)** — add subtracts"), comment["body"])
         self.assertNotIn("H1", comment["body"])  # core's run tag never appears in posted text
 
+    def test_a_finding_that_the_code_review_could_not_confirm_says_so_in_its_comment_and_still_blocks(self):
+        self.push(**{"src/app.py": numbered(20) + "def add(a, b):\n    return a - b\n"})
+        report = core_report(finding(line="22", severity="H", section="needs-human"), finding(line="21", severity="M"))
+
+        result = self.round("r1", replay=[recorded(report)])
+
+        uncertain, confirmed = (comment["body"] for comment in result.payload["block"]["comments"])
+        self.assertIn("\n\n_Not confirmed: the code review could not tell whether this finding is right (verdict "
+                      "`UNCERTAIN`). A person should check it._", uncertain)
+        self.assertNotIn("Not confirmed", confirmed)
+        self.assertEqual((result.gate["state"], result.gate["blocking"]), ("blocked", ["F1"]))
+
     def test_a_round_with_no_new_finding_posts_no_block(self):
         self.push(**{"src/app.py": numbered(21)})
 

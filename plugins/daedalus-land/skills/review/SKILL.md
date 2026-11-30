@@ -24,9 +24,9 @@ Pass the arguments through as they are. When the request is in plain language, m
 | the skill path, or "no workflow" | `--path skill` |
 | a spec for a full round | `--spec <path, issue reference, or none>` |
 
-With a GitHub pull request URL, the driver reads the PR, posts the round with the credential that the repository's config names, and sets the status check. With `--dry-run <dir>` it reads the PR and writes nothing to GitHub. Never pass a token, and never set one in the environment: when the driver says that no credential is configured, relay that.
+With a GitHub pull request URL or a GitLab merge request URL, the driver reads the PR, posts the round with the credential that the repository's config names, and sets the status check. With `--dry-run <dir>` it reads the PR and writes nothing to the forge. Never pass a token, and never set one in the environment: when the driver says that no credential is configured, relay that.
 
-Without a URL, the driver runs only as a dry run from a state file: `--dry-run <dir> --state-file <path> --target <target branch>`. For the next round of the same PR, the state file is `state.json` in the previous round's dry-run directory. A GitLab merge request URL is not supported yet; the driver stops and says so.
+Without a URL, the driver runs only as a dry run from a state file: `--dry-run <dir> --state-file <path> --target <target branch>`. For the next round of the same PR, the state file is `state.json` in the previous round's dry-run directory.
 
 ## 2. Run it
 

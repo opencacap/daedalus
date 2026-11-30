@@ -77,7 +77,7 @@ def review(runner, prompt, model, budget, path, calls):
         error, detail = reply["error"], reply["detail"]
         if error == "budget" or spent > budget:
             # The driver reads the cost after every call, so the budget holds even where the CLI's cap is soft.
-            return nothing, [f"budget exceeded ({money(spent)} of {money(budget)})"], notes
+            return nothing, [f"{gate.BUDGET_REASON} ({money(spent)} of {money(budget)})"], notes
         if error == "refused" and workflow:
             notes.append(f"Workflow path refused before any agent started ({detail}); reran on the skill path")
             path = "skill"
@@ -111,7 +111,7 @@ def review(runner, prompt, model, budget, path, calls):
 def over(calls, budget):
     """Return why the round is over its budget, or None."""
     spent = sum(call["costUsd"] for call in calls)
-    return f"budget exceeded ({money(spent)} of {money(budget)})" if spent > budget else None
+    return f"{gate.BUDGET_REASON} ({money(spent)} of {money(budget)})" if spent > budget else None
 
 
 def judge(runner, model, budget, calls, reasons, step="judge", schema=matching.JUDGE_SCHEMA, name="matcher judge"):
@@ -231,7 +231,7 @@ def run_round(repo, target, state, options, runner, workdir):
     `options` has `full`, `budget`, `path`, `spec`, `replies` (what `rulings.read` takes as its source),
     `disputes` (for each disputed finding id, the reply that argues against it, on top of those the replies
     hold), `stateLimit` (the longest state comment the forge takes, in characters), and from a forge
-    `notes` and `reasons`.
+    `notes`, `reasons`, and `hints` (what its gate summary adds: see `gate.decide`).
     """
     head = commit(repo, "HEAD")
     base = merge_base(repo, target, head) if head and commit(repo, target) else None
@@ -336,20 +336,20 @@ def run_round(repo, target, state, options, runner, workdir):
         if complete:
             state["lastReviewedSha"] = head
         state["revision"] += 1
-        decided = gate.decide(state["findings"], reasons, head, state["rulings"])
+        decided = gate.decide(state["findings"], reasons, head, state["rulings"], options.get("hints"))
         state["gate"] = {"state": decided["state"], "head": head}
         # The comment is measured with the line that reports the drop, so it still fits with that line in it.
         # Posting writes the comment ids of each new finding into the state, so the comment keeps room for them.
         drop = "{} held finding{} dropped for state size".format
         dropped, fits = states.fit(
-            state, lambda state: states.comment_body(state, decided, said + [drop(len(state["held"]), "s")]),
+            state, lambda state: states.comment_body(state, decided, said + [drop(len(state["held"]), "s")], settings["post"]),
             limit - states.ID_ROOM_CHARS * len(new))
         said += [drop(dropped, "" if dropped == 1 else "s")] if dropped else []
         return fits, {
             "state": state,
             "payload": payload.build(n, head, new, replies),
             "gate": decided,
-            "comment": states.comment_body(state, decided, said),
+            "comment": states.comment_body(state, decided, said, settings["post"]),
             "report": {
                 "round": n, "kind": kind, "reason": why, "target": target, "mergeBase": base, "head": head,
                 "complete": complete, "reasons": reasons, "notes": said, "config": config_path, "path": path,

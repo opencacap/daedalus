@@ -34,7 +34,8 @@ The operations:
     set_status(sha, state, summary, url)  the status check of a commit
     link(comment_id)                    the comment's URL for a person
 
-and the attribute `comment_limit`, the longest comment body the forge takes, in characters.
+and the attributes `comment_limit`, the longest comment body the forge takes, in characters, and `hints`,
+what the gate summary adds on this forge (see `gate.decide`).
 
 No adapter has an operation that resolves a thread, approves, requests changes, or merges.
 

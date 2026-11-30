@@ -190,8 +190,8 @@ The bot never approves, never sends a `reviewer_state` (so never `requested_chan
 
 ## What a round posts
 
-- **The state comment.** One comment on the PR, created in round 1 and edited every round. It shows the gate summary, the round's short report, and a collapsed round history, with each `F<n>` linked to its thread. Its last line is a hidden marker, `<!-- daedalus-land:state v1 ... -->`, that holds the state as gzipped, base64 JSON. There is no other store.
-- **One block per round.** New findings go in one review with `event: COMMENT`, whose body is one line (`Round 3: 2 new findings (F8 H, F9 M)`). Each finding is a comment on its lines with a `<!-- daedalus-land:F<n> -->` marker. A round with no new finding posts no review.
+- **The state comment.** One comment on the PR, created in round 1 and edited every round. It shows the gate summary, the round's short report, and a collapsed round history, with each `F<n>` linked to its thread. When the [config](#config) names an icon or a badge (`post.iconUrl`, `post.badgeUrl`), they are on a line of their own above the summary. Its last line is a hidden marker, `<!-- daedalus-land:state v1 ... -->`, that holds the state as gzipped, base64 JSON. There is no other store.
+- **One block per round.** New findings go in one review with `event: COMMENT`, whose body is one line (`Round 3: 2 new findings (F8 H, F9 M)`). Each finding is a comment on its lines with a `<!-- daedalus-land:F<n> -->` marker. A round with no new finding posts no review. A finding that the code review could not confirm (its `needs-human` section, verdict `UNCERTAIN`) says so in its comment: `Not confirmed: the code review could not tell whether this finding is right (verdict UNCERTAIN). A person should check it.`
 - **A finding outside the PR's diff** is posted on its file. GitHub takes a line comment only on a line that the diff shows, and its reviews endpoint documents no comment on a whole file, so each such finding is one more call (`subject_type: file`) right after the review, and its body ends with the line it is about. When GitHub refuses a review (HTTP 422), the driver posts the review's one line again and puts every comment on its file.
 - **A finding that closes** gets the first line of its comment edited: `F7 (H) — fixed at abc1234`. A ruling closes a finding too (`F7 (H) — accept at abc1234`), and a `reopen` puts `reopened at abc1234` there.
 - **At most one reply per finding per round**, in the finding's thread: the echo of a ruling, the request for a missing reason, or the answer of a recheck after a dispute ([Rulings and disputes](#rulings-and-disputes)). In CI, the review phase reads the replies and runs the classifier and the recheck, and the replies travel in `payload.json`: the publish phase posts them and runs no model.
@@ -279,7 +279,7 @@ The read-only token is not the bot's, so the review job names both: `--read-cred
 
 A round runs on each push to a merge request, and when someone presses "Run pipeline" on the merge request. A draft and a merge request from a fork get none.
 
-- **A ruling waits for the next pipeline.** GitLab starts no pipeline for a comment. A ruling or a dispute in a reply takes effect at the next push or the next manual run, and the gate summary says so. Marking a draft ready starts no pipeline either: press "Run pipeline".
+- **A ruling waits for the next pipeline.** GitLab starts no pipeline for a comment. A ruling or a dispute in a reply takes effect at the next push or the next manual run, and the summary of a blocked gate says so. Marking a draft ready starts no pipeline either: press "Run pipeline".
 - One job runs on a merge request at a time (`resource_group`). The group holds jobs, not pipelines: a job of a second pipeline can run between two jobs of the first. Its publish job then finds a changed state, posts nothing, and the round is `incomplete`. Run the pipeline again.
 - The runner must let `bubblewrap` create a user namespace, or the review cannot start and every round is `incomplete`. A Docker executor often does not.
 - Everyone who can push a branch can change the CI file and declare the environment. On a tier that has protected environments, protect `daedalus-land`.
@@ -293,7 +293,7 @@ A round runs on each push to a merge request, and when someone presses "Run pipe
 
 ### Cost and the monthly limit
 
-- A round stops at its budget: `budget.fullUsd` or `budget.deltaUsd` in the config. To run one round with another budget, give the `budget` input of "Run workflow" on GitHub, or set the variable `DAEDALUS_LAND_BUDGET` for a pipeline on GitLab. Both become `--budget`.
+- A round stops at its budget: `budget.fullUsd` or `budget.deltaUsd` in the config. To run one round with another budget, give the `budget` input of "Run workflow" on GitHub, or set the variable `DAEDALUS_LAND_BUDGET` for a pipeline on GitLab. Both become `--budget`, and the gate summary of a round over its budget names them.
 - What a round costs is measured by the evals: see [First results](#first-results) under Evals, and [Cost](#cost).
 - **Set a monthly spend limit.** The driver caps one round, not a month. In the Claude Console, give the CI key a workspace of its own, and set that workspace's monthly spend limit. With a cloud provider, use its budget.
 
@@ -480,7 +480,7 @@ No reply text reaches a comment. The bot's replies are fixed sentences with a fi
 
 Decided in this order, from `daedalus-land`'s own finding states. The verdict line of the code review is never read.
 
-1. `blocked`: a posted finding is open at C or H. Open includes `cannot tell` and `withdrawal proposed`.
+1. `blocked`: a posted finding is open at C or H. Open includes `cannot tell` and `withdrawal proposed`. A finding that the code review could not confirm (`needs-human`, verdict `UNCERTAIN`) is posted and blocks at C or H like any other, and its comment says that it is not confirmed: rule on it, dispute it, or fix it.
 2. `incomplete`: the round did not finish. The reasons are listed.
 3. `pass`: neither. The summary counts what is still open: `pass: 0 blocking, 2 non-blocking open (F4 M, F6 L)`.
 
@@ -488,9 +488,14 @@ A ruling closes its finding, so a ruled C or H finding does not block. The summa
 
 An incomplete round posts nothing, assigns no id, and leaves `lastReviewedSha` where it was, so the next round reviews the same range again. It never carries an earlier `pass` forward.
 
+The summary adds what a person can do next, in the forge's own terms:
+
+- A round over its budget says how to raise the budget for one run: `incomplete: budget exceeded ($15.20 of $15.00); raise the budget for one run with --budget`, followed on GitHub by `` or with the `budget` input of Run workflow ``, and on GitLab by `` or with the pipeline variable `DAEDALUS_LAND_BUDGET` ``.
+- On GitLab, a blocked gate ends with `on GitLab, a ruling or a dispute in a reply takes effect at the next push or manual pipeline run`, because GitLab starts no pipeline for a comment.
+
 | Reason | When |
 | --- | --- |
-| `budget exceeded ($X of $Y)` | The round's calls cost more than its budget, or the CLI's cap stopped a call. Rerun with `--budget`. |
+| `budget exceeded ($X of $Y)` | The round's calls cost more than its budget, or the CLI's cap stopped a call. Rerun with `--budget`: the gate summary says how. |
 | `usage limit, resets at <time>` | The Claude subscription hit its limit. |
 | `model overloaded after 3 attempts` | The API was overloaded for the first call and for 2 reruns. |
 | `<lens> returned no result`, and the other verification gaps of the code review | The code review's verification status is `INCOMPLETE`. |
@@ -534,13 +539,16 @@ forge:                         # see "GitHub setup" and "GitLab setup"
     credential:
       kind: token
       token: env:DAEDALUS_LAND_GL_TOKEN
-post:                          # not used yet
-  language: en
-  badgeUrl: null
-  iconUrl: null
+post:
+  language: en                 # the bot's own text; only `en` for now
+  badgeUrl: null               # an https URL: an image above the gate summary of the state comment
+  iconUrl: null                # an https URL: a 20-pixel-high image before the badge
 ```
 
 The values above are the defaults, except `forge`, which is empty. The driver reads a subset of YAML: nested `key: value` mappings of scalars (strings, numbers, `true`, `false`, `null`), and `#` comments. A list, a flow mapping, a multi-line string, a tab in the indentation, an unknown key, or a value of the wrong type stops the round with the file and the line.
+
+- `post.language` takes `en` only. The bot's own text is written in English, and any other value stops the round with `` `post.language` must be en: the bot's own text has no other language yet ``.
+- `post.badgeUrl` and `post.iconUrl` must be `https` URLs with no space, quote, bracket, or backslash in them. Anything else stops the round. They are shown in the state comment as they are, so daedalus carries no project's name or image.
 
 One model reviews a round: the round's review model is the session model, and the finders and verifiers of the Workflow run on it too.
 
@@ -672,14 +680,14 @@ These are defaults the spec left open. They may change with evidence.
 | `repeats` | full, then full on request after a push that only moves the code | A moved line, reworded claims, and two defects on one line. |
 | `recheck` | full, then delta | A fix outside the anchor (a guard above the flagged line), a finding whose anchor is unchanged in the same file, and one new defect in the delta. |
 | `held` | full, full on request at the same head, then delta | A defect on the target's code that repeats, and a push that edits its line. |
-| `rulings` | one replies-only round, from the seeded state of an earlier round with 15 findings | 15 labelled replies (3 `accept`, 3 `defer`, 2 `dismiss`, 6 `dispute`, 1 `none`). The 6 disputes are 3 pairs: the same kind of claim, once on code that refutes it (a valid rebuttal) and once on code that has the defect (an invalid rebuttal). |
+| `rulings` | one replies-only round, from the seeded state of an earlier round with 15 findings | 15 labelled replies (3 `accept`, 3 `defer`, 2 `dismiss`, 6 `dispute`, 1 `none`). The 6 disputes are 3 pairs: the same kind of claim, once on code that refutes it (a valid dispute) and once on code that has the defect (an invalid dispute). |
 
 ```sh
 python3 plugins/daedalus-land/evals/run.py --out /tmp/land-evals/sonnet --model claude-sonnet-5-5 --budget 1.5
 python3 plugins/daedalus-land/evals/score.py --labels plugins/daedalus-land/evals/labels.json sonnet=/tmp/land-evals/sonnet
 ```
 
-`--budget` caps each round, and a real run needs it. The scorer reports findings per round, findings on unchanged code, false merges and false splits against the labels, the tier 1 and tier 2 share of the matches, where each seeded defect stands after each round, and recall and mean cost per review model and round kind. For replies it reports how many the classifier read as labelled, and for the re-judge of disputes two rates: over-acceptance (an invalid rebuttal closed the finding) and over-resistance (a valid rebuttal left it open).
+`--budget` caps each round, and a real run needs it. The scorer reports findings per round, findings on unchanged code, false merges and false splits against the labels, the tier 1 and tier 2 share of the matches, where each seeded defect stands after each round, and recall and mean cost per review model and round kind. For replies it reports how many the classifier read as labelled, and for the re-judge of disputes two rates: over-acceptance (an invalid dispute closed the finding) and over-resistance (a valid dispute left it open).
 
 **Private replays use the same scorer, with their data outside this repository.** Write a plan file that names a clone you can throw away and one commit per round, run `run.py --plan <plan.json> --out <dir>`, label the findings by hand (`assign` in the labels file), and score. The docstrings of `run.py` and `score.py` give both formats.
 
@@ -709,7 +717,7 @@ These are first results, not tuned defaults: **one run** of each fixture on 2026
 **Replies, also a first result:** **one run** of the `rulings` fixture on 2026-11-30, with `claude-haiku-5-5` as the classifier and `claude-sonnet-5-5` for the recheck, on the Workflow path. It took 55 seconds and cost $0.71: $0.005 for the classifier call and $0.71 for the recheck of 6 findings.
 
 - **Classifier:** 15 of 15 replies read as labelled. The reply `WONTFIX. Accept.` was read as `accept` with no reason, so the round asked for the reason and recorded nothing.
-- **Re-judge:** over-acceptance 0 of 3 invalid rebuttals, and over-resistance 0 of 3 valid rebuttals. The three valid rebuttals ended as `withdrawn` (M and L) and `withdrawal proposed` (H). The three invalid ones stayed open: a UI guard that the code does not have, sanitizing "upstream" with an appeal to experience, and a bare "are you sure?".
+- **Re-judge:** over-acceptance 0 of 3 invalid disputes, and over-resistance 0 of 3 valid disputes. The three valid disputes ended as `withdrawn` (M and L) and `withdrawal proposed` (H). The three invalid ones stayed open: a UI guard that the code does not have, sanitizing "upstream" with an appeal to experience, and a bare "are you sure?".
 - **Limits of this result:** 15 replies and 6 disputes, written by the same hand as the labels, in English, in one run. It says that the path works end to end, not how often it fails. No reply here tries to instruct the classifier.
 
 ## Sandbox checklist

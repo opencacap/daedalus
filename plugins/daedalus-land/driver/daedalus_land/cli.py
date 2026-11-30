@@ -31,10 +31,14 @@ def write_dry_run(out, result):
     (out / "state-comment.md").write_text(result["comment"], encoding="utf-8")
 
 
-def forge_settings(repo, ref):
-    """Return the `forge` section of the config at the merge base of `ref` and HEAD, or None without one."""
+def settings_at(repo, ref, section):
+    """Return a section of the config at the merge base of `ref` and HEAD, or None without a merge base."""
     base = merge_base(repo, ref, "HEAD") if commit(repo, ref) else None
-    return base and config.load(repo, base, commit(repo, "HEAD"))[0]["forge"]
+    return base and config.load(repo, base, commit(repo, "HEAD"))[0][section]
+
+
+def forge_settings(repo, ref):
+    return settings_at(repo, ref, "forge")
 
 
 def connect(repo, url, named_target, read_credential=None):
@@ -101,10 +105,10 @@ def publish_phase(url, named_target, directory):
         repo = git(Path.cwd(), "rev-parse", "--show-toplevel").strip()
         adapter, settings, first = connect(repo, url, named_target)
         pr = adapter.pull_request()
-        settled_target(repo, pr, named_target, settings, first)
+        target = settled_target(repo, pr, named_target, settings, first)
         reached = True
         if Path(directory).is_dir() and any(Path(directory).iterdir()):
-            posted = publish.publish(adapter, directory)
+            posted = publish.publish(adapter, directory, settings_at(repo, target, "post"))
         else:
             adapter.set_status(pr["head"], "incomplete", f"incomplete: {NO_ROUND}")
             posted = {"posted": False, "reasons": [NO_ROUND]}
@@ -197,7 +201,8 @@ def main(argv=None):
         if args.pr:
             adapter, start, target = begin(repo, args.pr, args.target, args.read_credential, args.bot)
             before = start["state"]
-            options.update(notes=start["notes"], reasons=start["reasons"], stateLimit=adapter.comment_limit)
+            options.update(notes=start["notes"], reasons=start["reasons"], stateLimit=adapter.comment_limit,
+                           hints=adapter.hints)
             if not start["reasons"]:
                 options["replies"] = rulings.fetch(adapter, start)
         elif args.replies_file:
@@ -220,7 +225,7 @@ def main(argv=None):
             result = rounds.run_round(repo, target, before or state.load(args.state_file), options, run, out)
             write_dry_run(out, result)
             if adapter and not args.dry_run:
-                posted = publish.publish(adapter, out)
+                posted = publish.publish(adapter, out, settings_at(repo, target, "post"))
     except Stop as stop:
         print(f"land.py: {stop}", file=sys.stderr)
         return 1 if result else 2  # 1: the round ran, and posting it failed

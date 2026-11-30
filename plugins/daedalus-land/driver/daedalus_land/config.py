@@ -24,6 +24,9 @@ DEFAULTS = {
     "post": {"language": "en", "badgeUrl": None, "iconUrl": None},
 }
 KEY = re.compile(r"([A-Za-z_][\w-]*):(?:[ ]+(.*))?")
+# What goes into the state comment as it is: no character that ends a Markdown link or an HTML attribute.
+HTTPS_URL = re.compile(r"https://[^\s<>()\[\]\"'`\\]+")
+LANGUAGES = ("en",)  # the bot's own text is written in English only
 NUMBER = re.compile(r"-?\d+(\.\d+)?")
 WORDS = {"null": None, "~": None, "true": True, "false": False}
 
@@ -96,6 +99,14 @@ def merged(defaults, values, name, prefix=""):
         elif isinstance(default, (int, float)):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
                 raise Stop(f"{name}: `{label}` must be a number above 0")
+            out[key] = value
+        elif label == "post.language":
+            if value not in LANGUAGES:
+                raise Stop(f"{name}: `post.language` must be en: the bot's own text has no other language yet")
+            out[key] = value
+        elif label in ("post.badgeUrl", "post.iconUrl"):
+            if value is not None and not (isinstance(value, str) and HTTPS_URL.fullmatch(value)):
+                raise Stop(f"{name}: `{label}` must be an https URL, with no space, quote, bracket, or backslash in it")
             out[key] = value
         elif value is not None and not isinstance(value, str):
             raise Stop(f"{name}: `{label}` must be a string")
