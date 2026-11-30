@@ -392,7 +392,14 @@ class PublishSuite:
             "a path out of the repository": ("payload.json", lambda payload: comment(payload)["anchor"].update(path="../x")),
             "a body over the forge's limit": ("payload.json", lambda payload: comment(payload).update(
                 body=comment(payload)["body"] + "x" * 70000)),
+            "a body over the limit of one comment, under the forge's": ("payload.json", lambda payload: comment(payload).update(
+                body=comment(payload)["body"] + "x" * publish.MAX_COMMENT_CHARS)),
             "a block body of several lines": ("payload.json", lambda payload: payload["block"].update(body="Round 1\n\n/approve")),
+            "an unknown key in the payload": ("payload.json", lambda payload: payload.update(event="APPROVE")),
+            "an unknown key in the block": ("payload.json", lambda payload: payload["block"].update(event="REQUEST_CHANGES")),
+            "an unknown key in a comment": ("payload.json", lambda payload: comment(payload).update(resolved=True)),
+            "an unknown key in an anchor": ("payload.json", lambda payload: comment(payload)["anchor"].update(commitId="0" * 40)),
+            "an unknown key in the gate": ("gate.json", lambda gate: gate.update(conclusion="success")),
             "a gate that the state does not give": ("gate.json", lambda gate: gate.update(
                 state="pass", summary="pass: 0 blocking, 0 non-blocking open", blocking=[])),
             "a gate summary that the state does not give": ("gate.json", lambda gate: gate.update(summary="blocked: see elsewhere")),
