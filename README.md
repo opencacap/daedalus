@@ -89,6 +89,10 @@ A dependency cannot be disabled while `daedalus-core` is enabled. To keep normal
 
 If you installed `caveman@caveman` or `ponytail@ponytail` from their own marketplaces before, uninstall them; otherwise their hooks run twice.
 
+## Repository setup
+
+Run `/daedalus-core:setup` in Claude Code or select the core plugin’s `setup` skill in Codex. It includes Matt Pocock’s repository setup, reuses existing tracker and domain docs, and configures review checks and optional Wayfinder session names for the current project. Each repository owns its naming format. See the [setup skill](plugins/daedalus-core/skills/setup/SKILL.md).
+
 ## Code review
 
 `/daedalus-core:code-review` reviews a branch and reports; it never edits files, posts comments, or merges. Read-only sub-agents look for defects through separate lenses: correctness (two passes), security, error handling, standards, spec, tests, types, comments, and stack (the `*-patterns` and `*-coding-standards` skills of the installed `daedalus-*` stack plugins). A fresh sub-agent re-derives each finding from the code. The report ranks confirmed findings C/H/M/L, gives a blocking verdict and a separate verification status (incomplete when a check failed or did not run, or a finder or verifier returned no result), and lists the lenses that ran, the lenses that were skipped and why, and any gap in scope.
