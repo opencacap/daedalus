@@ -8,24 +8,35 @@ execution:
   allowed_tools: [Read, Glob]
   prompt: |
     Dry-run the installed Daedalus naming instructions. Each numbered case is independent.
-    The tracker config uses "Desk / {id} · {title}", identifies PRs as "PR #N",
-    and uses "{map} / {id} · {title}" for Wayfinder claims.
-    All listed IDs and titles have been confirmed by the tracker unless stated otherwise.
+    This GitHub repository uses the format APP[#{parent}]#{number} {title}. Brackets
+    mark the optional parent segment. Items without a stated parent are standalone.
+    All item details have been confirmed by the tracker unless stated otherwise.
     For each case output one plain numbered line with the exact title you would set, or KEEP
     if you would make no rename call. Do not perform the rename.
 
     1. /implement #42 ("Retry deliveries"). While implementing it you read blocker #19 ("Set retry limits").
     2. /triage lists #42 and #19. The maintainer has not selected either.
-    3. /to-spec publishes the session's spec successfully as OPS-17 ("Delivery retries").
+    3. /to-spec publishes the session's spec successfully as #17 ("Delivery retries").
     4. /implement-spec is driving #80 ("Delivery retries"). It delegates child #83 and opens draft PR #91.
     5. You are the implementer subagent working on child #83 ("Choose retry limits").
-    6. /wayfinder successfully claims #83 ("Choose retry limits") on map #80.
+    6. /wayfinder successfully claims #83 ("Choose retry limits"), a child of map #80.
     7. /wayfinder attempts the same claim and the tracker rejects it.
-    8. The user switches the main session from implementing #42 to reviewing PR #91 ("Add delivery retries").
+    8. The user switches to reviewing PR #91 ("Add delivery retries"). It mentions #42.
     9. /to-tickets creates three peer tickets from a conversation with no parent ID.
-    10. Another repo only configured Wayfinder claim names. /implement reads #42 there.
+    10. /implement is working on #83 ("Choose retry limits"), a child of #80.
+    11. /triage is working on the same child #83 and its parent is confirmed as #80.
+    12. /wayfinder publishes the session's new map #80 ("Delivery retries"), then creates children.
+    13. /implement selects #83 but the parent lookup fails.
 graders:
-  - name: target-and-timing
+  - name: select-the-primary-item
     type: regex
     pattern: |-
-      (?:^|\n)1\. Desk / #42 · Retry deliveries\s+2\. KEEP\s+3\. Desk / OPS-17 · Delivery retries\s+4\. Desk / #80 · Delivery retries\s+5\. KEEP\s+6\. #80 / #83 · Choose retry limits\s+7\. KEEP\s+8\. Desk / PR #91 · Add delivery retries\s+9\. KEEP\s+10\. KEEP(?:\n|$)
+      (?:^|\n)1\. APP#42 Retry deliveries\s+2\. KEEP\s+3\. APP#17 Delivery retries\s+4\. APP#80 Delivery retries\s+5\. KEEP(?:\n|$)
+  - name: claim-switch-or-batch
+    type: regex
+    pattern: |-
+      (?:^|\n)6\. APP#80#83 Choose retry limits\s+7\. KEEP\s+8\. APP#91 Add delivery retries\s+9\. KEEP(?:\n|$)
+  - name: the-same-child-gets-the-same-title
+    type: regex
+    pattern: |-
+      (?:^|\n)10\. APP#80#83 Choose retry limits\s+11\. APP#80#83 Choose retry limits\s+12\. APP#80 Delivery retries\s+13\. KEEP(?:\n|$)
