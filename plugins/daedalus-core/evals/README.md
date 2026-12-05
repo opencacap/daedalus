@@ -2,6 +2,8 @@
 
 Eval suite for the `code-review` skill. Each case builds a synthetic git repository with its `fixture.sh`, runs the skill on it through `claude plugin eval`, and grades the report.
 
+For session naming, run `./evals/run.sh --eval-dir setup-evals --case session-names --trust-plugin --runs 1 --ablation none --no-publish` from `plugins/daedalus-core`. This case checks the naming decisions in a dry run.
+
 ## Run
 
 From `plugins/daedalus-core`:

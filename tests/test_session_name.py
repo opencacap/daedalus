@@ -5,13 +5,15 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'plugins/daedalus-core/skills/setup/scripts/rename_session.py'
+CORE = Path(__file__).resolve().parents[1] / 'plugins/daedalus-core'
+SCRIPT = CORE / 'skills/setup/scripts/rename_session.py'
 TITLE = 'Design / #7 · Decide whether to keep "$HOME" and `examples`'
 
 
@@ -21,6 +23,21 @@ def rename(host, title):
 
 
 class SessionNameTest(unittest.TestCase):
+    def test_session_start_points_workflows_to_the_installed_naming_guide(self):
+        hooks = json.loads((CORE / 'hooks/hooks.json').read_text())['hooks']['SessionStart']
+        with tempfile.TemporaryDirectory() as repo:
+            instructions = ''.join(
+                subprocess.check_output(
+                    ['sh', '-c', hook['command']], cwd=repo,
+                    env={'PATH': os.defpath, 'CLAUDE_PLUGIN_ROOT': str(CORE)},
+                    text=True, timeout=5,
+                )
+                for group in hooks for hook in group['hooks'] if hook['type'] == 'command'
+            )
+        guide = 'skills/setup/session-names.md'
+        self.assertTrue(guide in instructions, 'SessionStart did not expose the naming guide')
+        self.assertTrue((CORE / guide).is_file())
+
     def test_codex_round_trip_preserves_repo_supplied_title(self):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp, 'codex')
