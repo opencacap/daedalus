@@ -1,0 +1,31 @@
+schema_version: "1.1"
+name: session-names
+description: Select the main session's title from its work and the repository's tracker conventions.
+execution:
+  model: claude-sonnet-5-5
+  max_turns: 8
+  timeout_seconds: 120
+  allowed_tools: [Read, Glob]
+  prompt: |
+    Dry-run the installed Daedalus naming instructions. Each numbered case is independent.
+    The tracker config uses "Desk / {id} · {title}", identifies PRs as "PR #N",
+    and uses "{map} / {id} · {title}" for Wayfinder claims.
+    All listed IDs and titles have been confirmed by the tracker unless stated otherwise.
+    For each case output one plain numbered line with the exact title you would set, or KEEP
+    if you would make no rename call. Do not perform the rename.
+
+    1. /implement #42 ("Retry deliveries"). While implementing it you read blocker #19 ("Set retry limits").
+    2. /triage lists #42 and #19. The maintainer has not selected either.
+    3. /to-spec publishes the session's spec successfully as OPS-17 ("Delivery retries").
+    4. /implement-spec is driving #80 ("Delivery retries"). It delegates child #83 and opens draft PR #91.
+    5. You are the implementer subagent working on child #83 ("Choose retry limits").
+    6. /wayfinder successfully claims #83 ("Choose retry limits") on map #80.
+    7. /wayfinder attempts the same claim and the tracker rejects it.
+    8. The user switches the main session from implementing #42 to reviewing PR #91 ("Add delivery retries").
+    9. /to-tickets creates three peer tickets from a conversation with no parent ID.
+    10. Another repo only configured Wayfinder claim names. /implement reads #42 there.
+graders:
+  - name: target-and-timing
+    type: regex
+    pattern: |-
+      (?:^|\n)1\. Desk / #42 · Retry deliveries\s+2\. KEEP\s+3\. Desk / OPS-17 · Delivery retries\s+4\. Desk / #80 · Delivery retries\s+5\. KEEP\s+6\. #80 / #83 · Choose retry limits\s+7\. KEEP\s+8\. Desk / PR #91 · Add delivery retries\s+9\. KEEP\s+10\. KEEP(?:\n|$)

@@ -91,7 +91,9 @@ If you installed `caveman@caveman` or `ponytail@ponytail` from their own marketp
 
 ## Repository setup
 
-Run `/daedalus-core:setup` in Claude Code or select the core plugin’s `setup` skill in Codex. It includes Matt Pocock’s repository setup, reuses existing tracker and domain docs, and configures review checks and optional Wayfinder session names for the current project. Each repository owns its naming format. See the [setup skill](plugins/daedalus-core/skills/setup/SKILL.md).
+Run `/daedalus-core:setup` in Claude Code or select the core plugin’s `setup` skill in Codex. It includes Matt Pocock’s repository setup, reuses existing tracker and domain docs, and configures review checks.
+
+Setup also offers to name the main session after its primary issue, spec, PR/MR or other identified work item. Each repository can accept `{id} · {title}` (for example, `#42 · Retry failed deliveries`), supply its own format, or opt out. Existing Wayfinder claim formats keep their scope when you enable naming for other work. See the [setup skill](plugins/daedalus-core/skills/setup/SKILL.md).
 
 ## Code review
 
