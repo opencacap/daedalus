@@ -21,10 +21,10 @@ Check whether the agent instructions already lead to the issue tracker, the doma
 
 ### Session names
 
-Offer automatic naming for work on an issue, spec, PR/MR or another item whose tracker entry or canonical project file supplies a stable ID and title. When the repo has no recorded choice, ask once whether to use `{id} · {title}`, use a custom format, or leave naming off. Preview a rendered example with the project's own identifiers, such as `#42 · Retry failed deliveries` on GitHub. Use any format the team already supplied.
+Configure one format for the main session across all skills. Use the team's supplied format. For a new setup, offer `[{parent} / ]{id} · {title}`, a custom format or an opt-out. Square brackets mark an optional segment. Show how the same ticket renders on its own and under a parent, using the project's identifiers and punctuation.
 
-If the repo uses Wayfinder and naming for claims is undecided, include `{map} / {id} · {title}` for successful claims in the same preview. Record the choice and its scope in the tracker instructions linked from the repository's canonical agent instructions. For an opt-out, record where naming is off. When enabled, record the format and direct the main session to follow `skills/setup/session-names.md` in the installed `daedalus-core` plugin.
+Record that single choice in the tracker instructions linked from the repository's canonical agent instructions. When enabled, include the format, the source of any repository prefix, and a pointer to `skills/setup/session-names.md` in the installed `daedalus-core` plugin.
 
-On a rerun, keep existing formats, scope and opt-outs. A legacy Wayfinder-only choice still applies to claims. If the choice for other work is missing, offer it separately and save the answer beside the existing choice. A repository-wide opt-out already covers both.
+On a rerun, reuse a repository-wide choice, including an opt-out. To migrate older per-skill instructions, use a map/child example as a parent/item example. If the team has already approved a common rule, replace the old naming instructions with it in the same edit. Otherwise preview the combined format and confirm it before broadening a previous opt-in or changing an opt-out. Preserve the workflow's claim and publication steps.
 
 When naming is enabled, check the chosen hosts' prerequisites in [session-names.md](session-names.md). Show missing items alongside the proposed changes. After writing, verify the instruction links, plugin settings and rendered example. Report local files separately from user-level installs and remote tracker changes.
