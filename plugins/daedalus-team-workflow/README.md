@@ -41,7 +41,7 @@ To stop using the workflow, disable it and explicitly disable any Caveman, Ponyt
 From this plugin directory, run:
 
 ```sh
-./evals/run.sh --case session-names --trust-plugin --runs 1 --ablation none --no-publish
+./evals/run.sh --case session-names --trust-plugin --allow-tools Read --runs 1 --ablation none --no-publish
 ```
 
 The case uses the real hook and naming guide in a temporary copy without marketplace dependencies: it tests naming decisions, not dependency installation, and never renames a real session.

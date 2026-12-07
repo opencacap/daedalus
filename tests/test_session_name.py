@@ -52,7 +52,7 @@ class SessionNameTest(unittest.TestCase):
                 for group in hooks for hook in group['hooks'] if hook['type'] == 'command'
             )
         guide = 'skills/setup/session-names.md'
-        self.assertTrue(guide in instructions, 'SessionStart did not expose the naming guide')
+        self.assertIn(str(TEAM / guide), instructions, 'SessionStart must locate the installed guide')
         self.assertTrue((TEAM / guide).is_file())
         self.assertIn('Minimum Test Coverage: 80%', instructions)
 
