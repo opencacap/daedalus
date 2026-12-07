@@ -1,12 +1,11 @@
 {
   "name": "daedalus-springboot",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Spring Boot conventions, patterns, security, verification, hexagonal architecture and JPA skills, plus a Java build-error agent.",
   "author": {
     "name": "opencacap"
   },
   "homepage": "https://github.com/opencacap/daedalus",
   "repository": "https://github.com/opencacap/daedalus",
-  "license": "MIT",
-  "dependencies": ["daedalus-java"]
+  "license": "MIT"
 }

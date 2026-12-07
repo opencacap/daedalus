@@ -4,14 +4,14 @@ These are vendored copies, not floating dependencies. Keep each skill's scripts,
 references, examples, and license together. Local scope guidance takes precedence
 over generic upstream examples. Whitespace is normalized in a few imported Markdown files; Windows launchers
 retain CRLF on checkout through plugin-local Git attributes. All imported skills remain on demand; their full
-text is not added to the core SessionStart hook.
+text is not added to the team workflow's SessionStart hook.
 
 | Destination | Source | Revision | Local changes |
 | --- | --- | --- | --- |
 | `daedalus-frontend:frontend-design` | `anthropics/skills`, `skills/frontend-design/` | `e4bb5d960d87126ff3b3a8af1a104b7db67560ba` | Design workflow ownership and project constraints |
 | `daedalus-frontend:webapp-testing` | Same repository, `skills/webapp-testing/` | Same revision | Scope versus E2E suites, installed resource paths, readiness guidance; server helper drains logs without blocking and cleans up POSIX process groups |
 | `daedalus-writing:internal-comms` | Same repository, `skills/internal-comms/` | Same revision | Project templates, context reuse, draft-only scope and resource paths |
-| `daedalus-impeccable` | `pbakaus/impeccable`, `plugin/`, plus root license/notices | `89dd7ea1627fa5a68fc528212293fa9e46ee8972` (4.12.0) | Plugin name/manifest; portable paths and agent fallback guidance; hooks match `apply_patch` and detect the host; launchers keep live Apply in chat or explicitly off |
+| `daedalus-impeccable` | `pbakaus/impeccable`, `plugin/`, plus root license/notices | `89dd7ea1627fa5a68fc528212293fa9e46ee8972` (4.12.0) | Standalone plugin manifest and scope (no required engineering workflow); portable paths and agent fallback guidance; hooks match `apply_patch` and detect the host; launchers keep live Apply in chat or explicitly off |
 
 ## Scope of this import
 

@@ -18,11 +18,10 @@ Comprehensive testing strategies for Python applications using pytest and best p
 
 ## Core Testing Philosophy
 
-### Coverage Requirements
+### Coverage
 
-- **Target**: 80%+ code coverage
-- **Critical paths**: 100% coverage required
-- Use `pytest --cov` to measure coverage
+Use the project's coverage target when it has one. Otherwise, inspect missing
+lines on critical paths rather than introducing a percentage gate. Measure with:
 
 ```bash
 pytest --cov=mypackage --cov-report=term-missing --cov-report=html
@@ -626,13 +625,12 @@ class TestUserService:
 
 ### DO
 
-- **Follow TDD**: Write tests before code (red-green-refactor)
+- **When the project uses TDD**: Write a failing behavior test before the implementation
 - **Test one thing**: Each test should verify a single behavior
 - **Use descriptive names**: `test_user_login_with_invalid_credentials_fails`
 - **Use fixtures**: Eliminate duplication with fixtures
 - **Mock external dependencies**: Don't depend on external services
 - **Test edge cases**: Empty inputs, None values, boundary conditions
-- **Aim for 80%+ coverage**: Focus on critical paths
 - **Keep tests fast**: Use marks to separate slow tests
 
 ### DON'T

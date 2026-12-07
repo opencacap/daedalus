@@ -1,12 +1,11 @@
 {
   "name": "daedalus-postgres",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "PostgreSQL query, schema, indexing, and security patterns.",
   "author": {
     "name": "opencacap"
   },
   "homepage": "https://github.com/opencacap/daedalus",
   "repository": "https://github.com/opencacap/daedalus",
-  "license": "MIT",
-  "dependencies": ["daedalus-core"]
+  "license": "MIT"
 }

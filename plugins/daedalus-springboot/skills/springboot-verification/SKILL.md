@@ -43,7 +43,7 @@ Gradle (if configured):
 
 ```bash
 mvn -T 4 test
-mvn jacoco:report   # verify 80%+ coverage
+mvn jacoco:report   # compare with the project's coverage target, if any
 # or
 ./gradlew test jacocoTestReport
 ```
