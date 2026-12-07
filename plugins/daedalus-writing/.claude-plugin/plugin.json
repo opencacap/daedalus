@@ -1,12 +1,11 @@
 {
   "name": "daedalus-writing",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "On-demand writing and editorial review in Vietnamese, English, and Japanese, plus internal communications.",
   "author": {
     "name": "opencacap"
   },
   "homepage": "https://github.com/opencacap/daedalus",
   "repository": "https://github.com/opencacap/daedalus",
-  "license": "MIT",
-  "dependencies": ["daedalus-core"]
+  "license": "MIT"
 }
