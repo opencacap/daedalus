@@ -39,6 +39,6 @@ The Workflow path works in Claude Code only, and Claude Code asks for permission
 
 ## Codex
 
-The skill is plain Markdown plus sub-agents, so Codex can run it the same way with its `multi_agent` feature, which is on by default. The eval suite runs in Claude Code only, so Codex support is untested.
+Select the installed code-review skill in a normal Codex session with sub-agents available; omit `--workflow`. On Codex CLI 0.174.0, two fixture branches with the same divisor bug both produced a verified blocking finding. Only the branch whose repo standards required an integration test produced the additional missing-test finding. These two smoke cases are not a full Codex eval suite. Ephemeral CLI sessions on that version logged failed agent forks; use a normal session for verification.
 
 The eval suite and how to run it are in [`plugins/daedalus-core/evals/`](evals/README.md).
