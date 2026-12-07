@@ -144,7 +144,6 @@ const context = [
 const shared = [
   `Read file contents from: ${args.read}.`,
   `Repo standards: ${listOrNone(args.standards)}.`,
-  `Shared rules: every file in ${args.rules}.`,
   `Check results (evidence): ${checkResults}.`,
 ]
 const gaps = [...(args.scopeGaps || [])]

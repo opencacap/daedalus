@@ -1,11 +1,11 @@
 # Daedalus
 
-Daedalus is a plugin marketplace that gives every team the same engineering rules and skills in Claude Code and Codex.
+Daedalus is a plugin marketplace for independently installable capabilities and an optional team workflow in Claude Code and Codex.
 
 ## Language
 
 **Shared rules**:
-The always-loaded engineering rules that `daedalus-core` puts into every session of every project that installs it.
+The engineering rules loaded at session start when the team opts into `daedalus-team-workflow`. Installing a capability on its own does not activate them.
 _Avoid_: core rules, daedalus rules, baseline
 
 **Repo standards**:

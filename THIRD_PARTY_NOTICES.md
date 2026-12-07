@@ -4,7 +4,7 @@ Parts of this repository are adapted from the projects below. Each is distribute
 
 | File | Adapted from | Copyright |
 |---|---|---|
-| `plugins/daedalus-core/rules/testing.md` | [everything-claude-code](https://github.com/affaan-m/everything-claude-code), `rules/common/testing.md` (agent references removed) | Copyright (c) 2026 Affaan Mustafa |
+| `plugins/daedalus-team-workflow/rules/testing.md` | [everything-claude-code](https://github.com/affaan-m/everything-claude-code), `rules/common/testing.md` (agent references removed) | Copyright (c) 2026 Affaan Mustafa |
 | `plugins/daedalus-java/skills/java-coding-standards/SKILL.md`, `plugins/daedalus-springboot/skills/spring-coding-standards/SKILL.md` | everything-claude-code, `skills/java-coding-standards/SKILL.md` (split into framework-agnostic and Spring parts; Quarkus parts removed) | Copyright (c) 2026 Affaan Mustafa |
 | `plugins/daedalus-springboot/skills/{springboot-patterns,springboot-security,springboot-verification,hexagonal-architecture,jpa-patterns}/SKILL.md`, `plugins/daedalus-core/skills/security-review/SKILL.md` | everything-claude-code, same skill names under `skills/` (unchanged) | Copyright (c) 2026 Affaan Mustafa |
 | `plugins/daedalus-infra/skills/docker-patterns/SKILL.md` | everything-claude-code, `skills/docker-patterns/SKILL.md` (ECC installer-harness section removed) | Copyright (c) 2026 Affaan Mustafa |
@@ -15,7 +15,7 @@ Parts of this repository are adapted from the projects below. Each is distribute
 | `plugins/daedalus-typescript/skills/typescript-patterns/SKILL.md`, `plugins/daedalus-frontend/skills/{accessibility,vite-patterns}/SKILL.md`, `plugins/daedalus-react/skills/{react-patterns,frontend-a11y}/SKILL.md` | everything-claude-code, same skill names under `skills/` (references to absent agents, rules, commands, and skills removed or renamed) | Copyright (c) 2026 Affaan Mustafa |
 | `plugins/daedalus-react/skills/react-performance/SKILL.md` | everything-claude-code, `skills/react-performance/SKILL.md` (references to absent agents, rules, and commands removed), itself adapted from Vercel Labs [agent-skills](https://github.com/vercel-labs/agent-skills) `react-best-practices` (MIT) | Copyright (c) 2026 Affaan Mustafa |
 | `plugins/daedalus-react/agents/react-build-resolver.md` | everything-claude-code, `agents/react-build-resolver.md` (references updated) | Copyright (c) 2026 Affaan Mustafa |
-| `plugins/daedalus-core/rules/engineering.md`, sections 1–3 | [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills), `skills/karpathy-guidelines/SKILL.md` (rewritten) | Copyright (c) forrestchang |
+| `plugins/daedalus-team-workflow/rules/engineering.md`, sections 1–3 | [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills), `skills/karpathy-guidelines/SKILL.md` (rewritten) | Copyright (c) forrestchang |
 | `plugins/daedalus-core/skills/code-review/references/lenses/{standards,spec}.md` | [mattpocock-skills](https://github.com/mattpocock/skills) 1.3.1, `skills/engineering/code-review/SKILL.md` (Standards and Spec briefs and the smell baseline reworded into defect-only finder briefs with rule citations, a coverage table, and severity guidance) | Copyright (c) 2026 Matt Pocock |
 | `plugins/daedalus-core/skills/code-review/references/lenses/{security,error-handling,tests,types,comments}.md` | everything-claude-code, `agents/{security-reviewer,silent-failure-hunter,pr-test-analyzer,type-design-analyzer,comment-analyzer}.md` (rewritten as defect-only finder briefs with severity guidance; the security false-positive list extended into an exclusion list) | Copyright (c) 2026 Affaan Mustafa |
 | `plugins/daedalus-core/skills/code-review/references/{suppression.md,lenses/correctness.md}` | [claude-plugins-official](https://github.com/anthropics/claude-plugins-official/tree/73c8cf3ea7e296057b467990f2f5d61b4c922260), `plugins/code-review/commands/code-review.md`, Apache-2.0 (false-positive list and bug criteria reworded, grouped, extended, and split into two read strategies; each file notes its changes) | Copyright (c) Anthropic |
@@ -29,7 +29,7 @@ Parts of this repository are adapted from the projects below. Each is distribute
 
 The writing skills include their upstream licenses. `slop-nuki` adapts [stop-slop](https://github.com/hardikpandya/stop-slop) (MIT, Copyright (c) 2025 Hardik Pandya).
 
-`daedalus-core` depends on [mattpocock-skills](https://github.com/mattpocock/skills) (MIT, Copyright (c) 2026 Matt Pocock), which is installed from its own marketplace and is not redistributed here, apart from the adapted text listed above.
+`daedalus-team-workflow` depends on [mattpocock-skills](https://github.com/mattpocock/skills) (MIT, Copyright (c) 2026 Matt Pocock), which is installed from claude-plugins-official and is not redistributed here, apart from the adapted text listed above.
 
 The marketplace also lists [caveman](https://github.com/JuliusBrussee/caveman) (Apache-2.0 since 3.0.0, Copyright 2026 Julius Brussee) and [ponytail](https://github.com/DietrichGebert/ponytail) (MIT, Copyright (c) 2026 DietrichGebert) by pinned commit. Both are fetched from their upstream repositories at install time and are not redistributed here.
 

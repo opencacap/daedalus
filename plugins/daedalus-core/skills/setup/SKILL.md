@@ -1,30 +1,13 @@
 ---
 name: setup
-description: Configure or update Daedalus for the current repository, including Matt Pocock's engineering skills, code review, and optional session names for identified work items in Codex and Claude Code.
+description: Configure which specs and read-only checks Daedalus code review should use for this repository.
 disable-model-invocation: true
 ---
 
-# Set up Daedalus for a repository
+# Set up code review
 
-Run from the target repository. Read its instructions, including imports, the agent docs they reference, Git remotes, build and CI commands, plugin settings and stack manifests. Treat documented team choices as answers. Show a short list of missing or conflicting settings. On a rerun, keep working settings and user edits. If everything is configured, report that and stop.
+Read the repository's existing agent instructions and their imports, review config, and test and CI commands. Preserve existing settings. If the defaults meet the team's needs, no configuration files or other plugins are required.
 
-## Configure Matt Pocock's skills
+For missing settings, use the [review config format](../code-review/references/review-config.md). Derive spec sources and read-only check commands from the project. Show proposed changes, link the config from the repository's canonical agent instructions, and verify each path or command against the project. Do not change the team's test policy, issue tracker, or session names.
 
-Calling this setup includes `mattpocock-skills:setup-matt-pocock-skills`. Do not ask whether to include it. Read its **installed** SKILL.md and use its adjacent templates for any missing configuration. When the host hides user-invoked skills from the model's list, locate `skills/engineering/setup-matt-pocock-skills/SKILL.md` in the active Matt plugin installation and follow it directly. If that dependency is missing, report how to install it using the Daedalus install guide and finish the independent steps.
-
-Check whether the agent instructions already lead to the issue tracker, the domain layout and, when triage is installed, the five triage label mappings. Inline mappings, cross-repository glossaries, custom paths and canonical files imported by CLAUDE.md all count. Keep them where the team maintains them. For missing pieces, follow Matt's exploration, questions, draft and write sequence. Confirm the tracker on first setup, ask about labels only when triage is installed and the vocabulary is undecided, and ask about domain layout only when the repository presents a real choice. Preview new tracker labels with the draft. Honour the project's label creation policy. Never make the user run a second setup command to finish this step.
-
-## Configure the repository
-
-- Match stack plugins to the stack the repository actually uses. Preserve unrelated settings. Use the marketplace and dependency instructions in the Daedalus README for the chosen hosts. Claude Code has project settings; Codex plugin installs affect the user profile. Explain that scope when proposing a missing install.
-- For code review, follow the installed core skill's `skills/code-review/references/review-config.md`. Link the review config from the canonical agent instructions. Derive spec sources and read-only check commands from the project. Keep existing gates and docs.
-
-### Session names
-
-Configure one format for the main session across all skills. Use the team's supplied format. For a new setup, offer `[{parent} / ]{id} · {title}`, a custom format or an opt-out. Square brackets mark an optional segment. Show how the same ticket renders on its own and under a parent, using the project's identifiers and punctuation.
-
-Record that single choice in the tracker instructions linked from the repository's canonical agent instructions. When enabled, include the format, the source of any repository prefix, and a pointer to `skills/setup/session-names.md` in the installed `daedalus-core` plugin.
-
-On a rerun, reuse a repository-wide choice, including an opt-out. To migrate older per-skill instructions, use a map/child example as a parent/item example. If the team has already approved a common rule, replace the old naming instructions with it in the same edit. Otherwise preview the combined format and confirm it before broadening a previous opt-in or changing an opt-out. Preserve the workflow's claim and publication steps.
-
-When naming is enabled, check the chosen hosts' prerequisites in [session-names.md](session-names.md). Show missing items alongside the proposed changes. After writing, verify the instruction links, plugin settings and rendered example. Report local files separately from user-level installs and remote tracker changes.
+Teams migrating the full pre-0.13 workflow can install `daedalus-team-workflow` and use its `setup` skill instead. It includes this review setup.

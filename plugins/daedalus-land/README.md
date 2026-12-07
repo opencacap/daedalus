@@ -14,7 +14,6 @@
 ## Install
 
 ```text
-/plugin marketplace add anthropics/claude-plugins-official
 /plugin marketplace add opencacap/daedalus
 /plugin install daedalus-land@daedalus
 ```
@@ -26,10 +25,10 @@
 From a clean checkout of the PR's head, in Claude Code:
 
 ```text
-/daedalus-land:review https://github.com/acme/widgets/pull/42
+/daedalus-land:review https://github.com/acme/widgets/pull/42 --dry-run /tmp/pr-42-preview
 ```
 
-The round posts with the credential that the config names ([GitHub setup](#github-setup)) and sets the status check. Add `--dry-run <dir>` to preview it: the round still reads the PR and its state, and it writes nothing to GitHub.
+This preview reads the PR and its state but writes nothing to GitHub. Omit `--dry-run <dir>` to post findings and set the status check with the credential that the config names ([GitHub setup](#github-setup)).
 
 The skill only starts the driver. You can call the driver yourself, and CI will:
 
@@ -597,7 +596,7 @@ So the review job must hold no write credential for the forge and no secret it d
 - **Deny rules.** Denied, whatever else is allowed: an option before the git subcommand (`Bash(git -*)`: `git -c diff.external=<program> diff` runs a program), `git config`, and on `git diff`, `git log`, and `git show` the options `--output`, `--no-index`, `--ext-diff`, and `--textconv`, with the abbreviations git accepts. Claude Code 2.1.326 also matched these rules on a quoted spelling (`--o"u"tput`), and it did not match the allow rules on a compound command, a pipe, a redirection, or a command substitution. These rules are patterns, not a boundary: the sandbox is what holds if one is bypassed. There is no rule against quotes or backslashes, because the code review's own git commands use quotes.
 - **Git environment.** In the session, git reads no user or system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), no global attributes or ignore file, and `GIT_EXTERNAL_DIFF` is unset, so `--ext-diff` and `--textconv` have no program to run. One consequence: a `safe.directory` entry in your global config does not apply, so the checkout must belong to the user who runs the round.
 - **Your own allow rules still apply.** User settings are loaded so that your login and your plugins work. An allow rule there, such as `Bash(git *)`, adds to the list above for the review session. The deny rules and the sandbox still apply to what it allows.
-- **Plugins.** Claude Code does not load a plugin whose dependencies are not installed. The review therefore runs from temporary copies of `daedalus-core` and `daedalus-land` without their `dependencies`, as core's evals do. The copies are removed when the round ends.
+- **Plugins.** Claude Code does not load a plugin whose dependencies are not installed. The review therefore runs from temporary copies of `daedalus-core` and `daedalus-land` without their `dependencies`; the driver supplies both plugin directories explicitly. The copies are removed when the round ends.
 - **Markers.** Text from a model or a runner (titles, claims, reasons, notes) has its HTML comments neutralized before it goes into a comment body, so it can never pass for a `daedalus-land` marker. The state marker counts only as the last content of the state comment, and a comment with more than one state marker is unreadable state.
 - The driver never passes `--bare`, which would ignore an OAuth login, and never `--fallback-model`.
 

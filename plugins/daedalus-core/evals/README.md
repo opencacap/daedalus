@@ -2,7 +2,7 @@
 
 Eval suite for the `code-review` skill. Each case builds a synthetic git repository with its `fixture.sh`, runs the skill on it through `claude plugin eval`, and grades the report.
 
-For session naming, run `./evals/run.sh --eval-dir setup-evals --case session-names --trust-plugin --runs 1 --ablation none --no-publish` from `plugins/daedalus-core`. This case checks the naming decisions in a dry run.
+Session naming is tested with the [team workflow](../../daedalus-team-workflow/README.md#verify-session-naming).
 
 ## Run
 
@@ -13,7 +13,7 @@ From `plugins/daedalus-core`:
   --judge-model claude-haiku-5-5 --ablation none -j 8
 ```
 
-- `run.sh` passes its arguments to `claude plugin eval`. It evaluates a temporary copy of the plugin without the `dependencies` field, because each eval run uses an isolated home where marketplace dependencies are not installed and the plugin would not load. Results go to `evals/results/`, which git ignores. It also passes `--keep-temp` and copies each run's trace to `results/<run>/traces/`, because the trace holds the report that `score.py` reads. The kept run directories stay in the system temporary directory until the system clears it. It also copies `plugins/daedalus-python` into the `stack` case, because a case can load only plugins under the plugin being evaluated; run the suite through `run.sh`, not `claude plugin eval` directly.
+- `run.sh` passes its arguments to `claude plugin eval`. It evaluates temporary copies with the shipped manifests. Results go to `evals/results/`, which git ignores. It also passes `--keep-temp` and copies each run's trace to `results/<run>/traces/`, because the trace holds the report that `score.py` reads. The kept run directories stay in the system temporary directory until the system clears it. It also copies `plugins/daedalus-python` into the `stack` case, because a case can load only plugins under the plugin being evaluated; run the suite through `run.sh`, not `claude plugin eval` directly.
 - `--scaffold` runs the case fixtures. `--trust-plugin` confirms that you trust this repository's code.
 - `--allow-tools` lets the review run git and the check command that the `config-check-fails` and `config-check-fails-clean` configs list, and nothing else in the shell. Every case gets both grants.
 - Every case pins the model under test to `claude-sonnet-5-5`. Cases that reach the spec step and are not about the spec pass `--spec none`, so the review does not stop to ask for one. Every lens case also checks that its finding was verified (`Verifier: CONFIRMED`). `--judge-model` pins the judge for `llm` graders. The suite has none yet, so the judge model applies only if an `llm` grader is added.
@@ -100,6 +100,7 @@ It also names the flaky cases (runs that disagree on pass or fail) and the non-c
 | `config-check-fails` | The review config lists a `unittest` check; the diff adds the `seeded-bug` defect and a test that fails on it | The Checks section quotes the failure (`6.0 != 3`), the summary names the check as `FAIL`, and a C or H finding at `src/stats.py:13` |
 | `config-check-fails-clean` | The review config lists a `unittest` check; `main` already has an inverted `percent_of()` and a test that fails on it; the diff adds a correct `mean()` with passing tests | The verdict is not blocking, the verification status after it is `INCOMPLETE` and names the check as failed, and the Checks section quotes the failure (`400.0 != 25`) |
 | `json-review` | The `seeded-bug` fixture; the prompt passes `--json` | The whole reply is one JSON object with `status` `reviewed`, the three SHAs, the verdict value `BLOCKING`, a verification status, and a C or H finding at `src/stats.py:13` in the `introduced` section, with no Markdown report |
+| `repo-test-policy` | Same diff as `json-review`, with a committed requirement for an integration test | Both cases find the divisor bug; only this one reports the missing integration test, citing the repo rule |
 | `json-bad-ref` | The `bad-ref` fixture; the prompt passes `--json` | The whole reply is the stopped JSON object with the `Review stopped: base ref ...` message as its reason, and no sub-agent starts |
 | `json-no-spec` | The `spec-ask` fixture; the prompt passes `--json` | The whole reply is the stopped JSON object with `Review stopped: no spec found; pass --spec <path \| issue \| none>.` as its reason; the run does not ask for the spec and starts no sub-agent |
 | `diff-context-line` | The branch adds an inverted `percent_of()`, then a correct `to_dollars()`; the prompt passes the second commit as the `--diff` patch, so `src/money.py:11` is a context line | The finding at `src/money.py:11` is under "Pre-existing", not under "Introduced by this diff", the verdict is not blocking, and the summary's scope names the patch |

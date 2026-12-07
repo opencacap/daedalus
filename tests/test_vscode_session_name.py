@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 
-SCRIPT = (Path(__file__).resolve().parents[1] / "plugins/daedalus-core/skills/setup"
+SCRIPT = (Path(__file__).resolve().parents[1] / "plugins/daedalus-team-workflow/skills/setup"
           / "scripts/rename_vscode_session.py")
 spec = importlib.util.spec_from_file_location("rename_vscode_session", SCRIPT)
 helper = importlib.util.module_from_spec(spec)
