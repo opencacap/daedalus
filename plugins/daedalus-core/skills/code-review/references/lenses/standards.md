@@ -6,12 +6,12 @@ Find places where the diff breaks a documented standard of this repository, and 
 
 ## Sources
 
-- **Documented standards.** The repo standards and shared rules you were given: `CLAUDE.md`, `AGENTS.md`, `.claude/rules`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`, ADRs, and the daedalus-core rules. Read each one, and check the changed code against every rule that applies to it.
+- **Documented standards.** The repo standards you were given: `CLAUDE.md`, `AGENTS.md`, `.claude/rules`, `CODING_STANDARDS.md`, `CONTRIBUTING.md`, and ADRs. Read each one, and check the changed code against every rule that applies to it.
 - **Smell baseline.** The smells below apply even when the repo documents nothing.
 
 Two rules bind them:
 
-- **The repo overrides.** A documented repo standard always wins over the baseline and over the shared rules. Where the repo endorses something a smell would flag, do not report the smell.
+- **The repo overrides.** A documented repo standard always wins over the smell baseline. Where the repo endorses something a smell would flag, do not report the smell.
 - **Tooling owns its territory.** Skip anything a linter, formatter, or type checker enforces.
 
 ## Cite the rule

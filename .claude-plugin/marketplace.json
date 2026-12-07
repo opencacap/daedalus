@@ -1,16 +1,23 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "daedalus",
-  "description": "Shared engineering rules and workflow plugins for Claude Code and Codex.",
+  "description": "On-demand code review, writing, and stack guidance for Claude Code and Codex, with an optional team workflow.",
   "owner": {
     "name": "opencacap"
   },
-  "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official"],
+  "allowCrossMarketplaceDependenciesOn": [
+    "claude-plugins-official"
+  ],
   "plugins": [
     {
       "name": "daedalus-core",
       "source": "./plugins/daedalus-core",
-      "description": "Shared engineering rules loaded at session start, plus the code-review skill with its optional per-repo review config and Claude Code Workflow orchestration, and the security-review skill, with Matt Pocock's skills as the engineering workflow."
+      "description": "Review code and security on demand against repository standards, with an optional review config and Claude Code Workflow orchestration."
+    },
+    {
+      "name": "daedalus-team-workflow",
+      "source": "./plugins/daedalus-team-workflow",
+      "description": "Opt in to shared engineering and testing rules, Matt Pocock's workflow, session naming, Caveman, and Ponytail."
     },
     {
       "name": "daedalus-writing",
@@ -30,7 +37,7 @@
     {
       "name": "daedalus-infra",
       "source": "./plugins/daedalus-infra",
-      "description": "Infrastructure: Docker patterns, plus the official AWS (aws-core) and Terraform plugins."
+      "description": "Docker and container guidance. Install AWS and Terraform integrations separately when needed."
     },
     {
       "name": "daedalus-postgres",

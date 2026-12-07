@@ -1,12 +1,11 @@
 {
   "name": "daedalus-frontend",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Framework-agnostic frontend skills: visual design, accessibility, interface polish, Vite, local browser verification, and Playwright E2E testing.",
   "author": {
     "name": "opencacap"
   },
   "homepage": "https://github.com/opencacap/daedalus",
   "repository": "https://github.com/opencacap/daedalus",
-  "license": "MIT",
-  "dependencies": ["daedalus-typescript"]
+  "license": "MIT"
 }

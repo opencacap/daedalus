@@ -26,8 +26,7 @@ license: Apache 2.0
   evidence and scope. If no subagent capability exists, use the upstream
   `reference/degraded/` fallback for that role and disclose it.
 - This plugin owns visual design and UX checks when selected. It does not replace
-  project engineering standards, Matt Pocock's specification/implementation
-  workflow, or `daedalus-core:code-review`. Project and user requirements win.
+  the project's engineering standards or its chosen review workflow.
 - The bundled plugin hooks already run the detector after edits and at turn end
   once trusted. Do not also install upstream project/global hooks. Hook-install,
   pin/unpin, or self-update commands target upstream layouts, not this vendored

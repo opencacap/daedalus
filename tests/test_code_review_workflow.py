@@ -30,7 +30,6 @@ new AsyncFunction('args', 'phase', 'parallel', 'agent', source)(args, () => {}, 
 NOT_BLOCKING = "**Verdict: NOT BLOCKING** — no confirmed C or H finding introduced by this diff."
 ARGS = {
     "refs": "/plugin/skills/code-review/references",
-    "rules": "/plugin/rules",
     "checklist": "/plugin/skills/security-review/SKILL.md",
     "base": "main",
     "mergeBase": "0000000",
@@ -89,6 +88,16 @@ def status_lines(report):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class VerificationStatusTest(unittest.TestCase):
+    def test_review_passes_only_repository_standards_to_finders_and_verifiers(self):
+        _, prompts = run(
+            agents={"finder:correctness-a": {"status": "findings", "findings": [finding("H")]}},
+            standards=["CODING_STANDARDS.md"],
+            rules="/plugin/rules",  # Ignore policy supplied by an older caller.
+        )
+        for label in ("finder:correctness-a", "verify:src/stats.py:13"):
+            self.assertIn("CODING_STANDARDS.md", prompts[label])
+            self.assertNotIn("/plugin/rules", prompts[label])
+
     def test_finder_without_a_result_makes_a_not_blocking_review_incomplete(self):
         verdict, verification = status_lines(review(agents={"finder:security": None}))
         self.assertEqual(verdict, NOT_BLOCKING)

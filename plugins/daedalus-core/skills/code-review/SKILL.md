@@ -8,7 +8,7 @@ argument-hint: "[base-ref] [--uncommitted] [--diff <patch-file>] [--recheck <fin
 
 You are the orchestrator. Run inline: resolve the scope, gather context, start finder and verifier sub-agents, and write the report. Never edit files.
 
-`REFS` below is `${CLAUDE_SKILL_DIR}/references`. If your host does not expand `${CLAUDE_SKILL_DIR}`, use the `references/` directory next to this file. `RULES` is the plugin's `rules/` directory, two levels above this skill's directory. `CHECKLIST` is `security-review/SKILL.md`, a sibling of this skill's directory. Give sub-agents absolute paths.
+`REFS` below is `${CLAUDE_SKILL_DIR}/references`. If your host does not expand `${CLAUDE_SKILL_DIR}`, use the `references/` directory next to this file. `CHECKLIST` is `security-review/SKILL.md`, a sibling of this skill's directory. Give sub-agents absolute paths.
 
 ## 1. Arguments
 
@@ -60,7 +60,7 @@ Collect the paths that exist (use file search; do not read them yourself):
 - `CODING_STANDARDS.md`, `CONTRIBUTING.md`.
 - ADRs: `**/adr/**/*.md` and `**/decisions/**/*.md`.
 
-Call this list `STANDARDS`. Sub-agents get the paths, not the contents, and so do the shared rules in `RULES`.
+Call this list `STANDARDS`. Pass these paths, not the contents, to sub-agents. Do not add ambient session or plugin policies to this list.
 
 ### Review config
 
@@ -146,7 +146,6 @@ Scope: base <base> (merge-base <sha>).
 Untracked files under review (read them in full): <UNTRACKED>.
 Read file contents from: <READ>.
 Repo standards: <STANDARDS, or none>.
-Shared rules: every file in RULES.
 Check results (evidence): <CHECK RESULTS, or none>.
 Do not report anything on the repo's list: <DO NOT REPORT, or none>.
 <lens input, omitted when none>
@@ -172,7 +171,6 @@ Scope: base <base> (merge-base <sha>). <DIFF LINE>
 Untracked files under review: <UNTRACKED>.
 Read file contents from: <READ>.
 Repo standards: <STANDARDS, or none>.
-Shared rules: every file in RULES.
 Check results (evidence): <CHECK RESULTS, or none>.
 ```
 
@@ -206,7 +204,6 @@ Scope: base <base> (merge-base <sha>). <DIFF LINE>
 Untracked files under review: <UNTRACKED>.
 Read file contents from: <READ>.
 Repo standards: <STANDARDS, or none>.
-Shared rules: every file in RULES.
 Check results (evidence): <CHECK RESULTS, or none>.
 ```
 

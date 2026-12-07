@@ -1,0 +1,45 @@
+# Daedalus for teams that do not share its author's workflow
+
+Research note, 2026-12-07. Recommendation, not an accepted ADR. Evidence: local manifests, rules, review contracts and recorded evals; first-party comparisons below. No user interviews or fresh client installs.
+
+## Decision
+
+Keep the monorepo and marketplace. Change what opting in means. A team should be able to select one useful capability without also selecting a development methodology, response style or integration. Offer the maintainer's complete workflow as a named, opinionated recipe for people who want it. Start with one independent package, not a rewrite or a new installer.
+
+## What actually gets in people's way
+
+| Person and first job | What happens today | What should happen |
+| --- | --- | --- |
+| An editor wants feedback on a Japanese proposal | Writing declares core as a dependency. Core declares Matt's workflow, Caveman and Ponytail. The writing skills themselves are on demand and the package has no hooks. | Install writing, review a proposal, and leave unrelated sessions alone. |
+| A team wants a review against its own standards | Core injects all its rule files at session start. Its testing rules mandate TDD, three test types and 80% coverage. Repo standards win when present, but silence is not a choice to adopt these defaults. The review also independently supplies shared rules to its standards lens. | Review against repo standards and advertised defect checks. Only enforce a coverage target or methodology that the team adopted. |
+| A maintainer wants follow-up reviews on a PR | Land already tracks rounds and stable findings and consumes a stateless report. It needs that report contract; it does not conceptually need a particular conversational style. | Keep the review dependency and PR state boundary. Make forge writes an explicit choice separate from a local review. |
+| A team wants the author's full setup | Core setup deliberately includes Matt's setup; the install guide documents two marketplaces, different host dependency behavior, and hook trust. | Keep a complete, reproducible recipe with those requirements up front. Do not make other audiences uninstall it piece by piece. |
+
+Sources: [marketplace](../../.claude-plugin/marketplace.json), [writing manifest](../../plugins/daedalus-writing/.claude-plugin/plugin.json), [core manifest](../../plugins/daedalus-core/.claude-plugin/plugin.json), [hook](../../plugins/daedalus-core/hooks/hooks.json), [testing rules](../../plugins/daedalus-core/rules/testing.md), [standards lens](../../plugins/daedalus-core/skills/code-review/references/lenses/standards.md), [setup](../../plugins/daedalus-core/skills/setup/SKILL.md), [install guide](../../README.md#install), [Land decision](../../docs/adr/0003-daedalus-land-owns-pr-state.md).
+
+All 13 other local packages reach core through their declared dependencies. On a host that resolves them, selecting Next.js implies eight packages including Next.js itself. On Codex the current [guide](../../README.md#codex) tells people to assemble the chain manually. These are manifest and documentation observations, not measurements of time to install. There is evidence of a quality cost as well: the [review eval decision](../../docs/adr/0001-workflow-orchestration-for-code-review.md) specifically attributes false-positive missing-unit-test findings to the shared testing rule. Removing just the session hook would leave the review prompt path intact.
+
+## What comparable projects actually do
+
+| First-party source | Design choice | Lesson for Daedalus |
+| --- | --- | --- |
+| [Matt Pocock's skills](https://github.com/mattpocock/skills/blob/main/README.md) vs. [Superpowers](https://github.com/obra/superpowers/blob/main/README.md#how-it-works) | One presents small, composable tools; the other explicitly offers a development methodology. | Both promises are coherent. A methodology can be a feature when it is what people came to install. |
+| [Anthropic's catalog manifest](https://github.com/anthropics/skills/blob/main/.claude-plugin/marketplace.json) and [Agent Skills specification](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx#progressive-disclosure) | Related skill directories can be packaged together; the spec distinguishes startup metadata, instructions on activation, and resources read as needed. | Keep related writing skills together. Package around a job; do not turn every directory into a plugin or every on-demand preference into a startup rule. |
+| [GitHub: Finding Users](https://opensource.guide/finding-users/) and [Building Welcoming Communities](https://opensource.guide/building-community/) | Identify people with a specific problem, show how to start, and explain how to contribute. | Test a first job with outsiders. Document what belongs in the catalog so contributors do not have to infer the maintainer's taste. |
+
+These sources establish viable patterns, not that any particular packaging increases adoption. An explicitly opinionated distribution would also be a sound product if interviews show teams primarily want to adopt the whole workflow. Merely shortening the README cannot deliver independent capabilities, while splitting repositories would not by itself remove any dependency.
+
+## Where to draw boundaries
+
+- **Independent capabilities:** writing, stack guidance and local code review. Keep a hard dependency only when a supported operation actually calls it or needs its resources. Test stack packs alone before weakening an edge. Mention helpful companion packs rather than requiring them. For example, Docker guidance should not require AWS credentials just because both belong to infrastructure.
+- **Repo policy and personal defaults:** selected test targets, Matt's workflow, naming conventions and reply style belong in an explicit team recipe or personal settings. No new profile resolver: start with documented, host-specific install lists and existing repo configuration. Keep unavoidable permissions visible.
+- **Review and Land:** this is the strongest *candidate* for a flagship: a concrete result, a versioned contract, evals and a meaningful second job (subsequent PR rounds). That is evidence of investment and testability, not of market demand. Leave PR state with Land. Initially keep the public review command in core: the [runner](../../plugins/daedalus-land/driver/daedalus_land/runner.py) resolves a core directory and minimum version; [rounds](../../plugins/daedalus-land/driver/daedalus_land/rounds.py) invokes the namespaced command. A rename is a migration, not cleanup.
+- **Maintainer experience:** retain the existing [upstream revision and license records](../../docs/upstream-skills.md). Extend the short [adding-a-plugin guide](../../README.md#adding-a-plugin) with one acceptance question: which user gets what outcome, and can they demonstrate it without unrelated packages? Ask contributors to state hosts tested, hooks, external services and who will maintain imported changes. Link to the upstream project instead of vendoring when Daedalus adds no integration or maintenance value.
+
+## Smallest useful migration
+
+1. **Pilot with writing.** In a preview, remove only writing's core dependency. Give a new editor one proposal and one review example. On clean Claude Code and Codex profiles, verify the review works with writing alone and no Daedalus engineering rules appear in a fresh session. Verify an existing full setup still loads core once. Document that writing-only users who relied on the implied core must explicitly select it before upgrading.
+2. **Choose a public front door from observed use.** Try the current guide and the preview with people outside the project: one editor, one developer reviewing a branch, and one maintainer trying PR rounds. Record whether they finish unaided, time to first useful output, unexpected installs/permissions, and whether they would use it again on real work. Publish a README led by the best-supported first job, one worked example, then alternative jobs and host-specific instructions. Move flag lists and maintainer procedures behind links. Do not count stars or package count as success.
+3. **Decouple review from policy before changing core defaults.** Exercise the same diff in a repo with an explicit coverage policy and one without. Test the skill and Workflow paths, and compare false positives and C/H recall against the existing suite. Preserve JSON version, namespaced commands, version lookup, and Land full/delta behavior. Offer the old policy bundle explicitly before the breaking release; document old-to-new equivalents and a tested way back. Mark host support separately: the existing code-review evals were run on Claude Code, not Codex.
+
+Stop after the pilot if people can install independently but still have no reason to return: that is a product-value problem, not a reason to invent a plugin framework. Consider a separate repository only when release ownership or maintenance cadence diverges enough to justify another installation and contribution surface.

@@ -281,6 +281,8 @@ Decision boundary:
 
 ## Coverage Targets
 
+These are example targets for teams defining a policy, not requirements for an existing project.
+
 | Layer | Target |
 |---|---|
 | Pure utilities | >=90% |
@@ -337,7 +339,7 @@ CI=true vitest run --coverage
 
 ## Related
 
-- Skills: `daedalus-react:react-patterns`, `daedalus-frontend:accessibility`, `daedalus-frontend:e2e-testing`, `mattpocock-skills:tdd` for the test-first workflow
+- Skills: `daedalus-react:react-patterns`. Optional companions: `daedalus-frontend:accessibility`, `daedalus-frontend:e2e-testing`, and `mattpocock-skills:tdd` for teams using that workflow
 
 ## Examples
 

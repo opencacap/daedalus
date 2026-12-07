@@ -8,15 +8,14 @@ engine checksums, browser helper assets, and detector hooks.
 
 ## Install and invoke
 
-After adding the Daedalus and official marketplaces as described in the root
-README, install in Claude Code:
+After adding the Daedalus marketplace as described in the [root README](../../README.md), install in Claude Code:
 
 ```text
 /plugin install daedalus-impeccable@daedalus
 /daedalus-impeccable:impeccable critique the checkout flow
 ```
 
-In Codex, install core and its dependencies first (see the root README), then:
+In Codex:
 
 ```text
 codex plugin add daedalus-impeccable@daedalus
@@ -28,8 +27,8 @@ after hook updates. Hooks run at session start, after edits (including
 No other Daedalus plugin requires this one.
 
 Use Impeccable as the design workflow when selected, instead of running the
-Anthropic `frontend-design` workflow too. Project conventions, the user's brief,
-engineering workflow ownership, and `daedalus-core:code-review` still apply.
+Anthropic `frontend-design` workflow too. Follow the user's brief and the
+project's engineering and review conventions.
 
 ## Runtime and host compatibility
 

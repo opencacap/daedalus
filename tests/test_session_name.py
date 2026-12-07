@@ -12,8 +12,9 @@ import unittest
 from unittest.mock import patch
 
 
-CORE = Path(__file__).resolve().parents[1] / 'plugins/daedalus-core'
-SCRIPT = CORE / 'skills/setup/scripts/rename_session.py'
+PLUGINS = Path(__file__).resolve().parents[1] / 'plugins'
+TEAM = PLUGINS / 'daedalus-team-workflow'
+SCRIPT = TEAM / 'skills/setup/scripts/rename_session.py'
 TITLE = 'Design / #7 · Decide whether to keep "$HOME" and `examples`'
 
 
@@ -23,20 +24,37 @@ def rename(host, title):
 
 
 class SessionNameTest(unittest.TestCase):
+    def test_review_can_load_without_installing_the_team_workflow(self):
+        core = PLUGINS / 'daedalus-core'
+        manifest = json.loads((core / '.claude-plugin/plugin.json').read_text())
+        self.assertFalse(manifest.get('dependencies'))
+        self.assertFalse(manifest.get('hooks'))
+        self.assertFalse((core / 'hooks/hooks.json').exists())
+
+    def test_marketplace_can_install_the_complete_workflow(self):
+        marketplace = json.loads((PLUGINS.parent / '.claude-plugin/marketplace.json').read_text())
+        entry = next(p for p in marketplace['plugins'] if p['name'] == TEAM.name)
+        package = PLUGINS.parent / entry['source']
+        manifest = json.loads((package / '.claude-plugin/plugin.json').read_text())
+        self.assertCountEqual(manifest['dependencies'], [
+            'daedalus-core', 'mattpocock-skills@claude-plugins-official', 'caveman', 'ponytail',
+        ])
+
     def test_session_start_points_workflows_to_the_installed_naming_guide(self):
-        hooks = json.loads((CORE / 'hooks/hooks.json').read_text())['hooks']['SessionStart']
+        hooks = json.loads((TEAM / 'hooks/hooks.json').read_text())['hooks']['SessionStart']
         with tempfile.TemporaryDirectory() as repo:
             instructions = ''.join(
                 subprocess.check_output(
                     ['sh', '-c', hook['command']], cwd=repo,
-                    env={'PATH': os.defpath, 'CLAUDE_PLUGIN_ROOT': str(CORE)},
+                    env={'PATH': os.defpath, 'CLAUDE_PLUGIN_ROOT': str(TEAM)},
                     text=True, timeout=5,
                 )
                 for group in hooks for hook in group['hooks'] if hook['type'] == 'command'
             )
         guide = 'skills/setup/session-names.md'
-        self.assertTrue(guide in instructions, 'SessionStart did not expose the naming guide')
-        self.assertTrue((CORE / guide).is_file())
+        self.assertIn(str(TEAM / guide), instructions, 'SessionStart must locate the installed guide')
+        self.assertTrue((TEAM / guide).is_file())
+        self.assertIn('Minimum Test Coverage: 80%', instructions)
 
     def test_codex_round_trip_preserves_repo_supplied_title(self):
         with tempfile.TemporaryDirectory() as tmp:

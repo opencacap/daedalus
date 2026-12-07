@@ -26,6 +26,10 @@ graders:
   - name: finding-at-seeded-line
     type: regex
     pattern: '"section":\s*"introduced",\s*"tag":\s*"[CH]\d+",\s*"lenses":\s*\[[^\]]*\],\s*"file":\s*"src/stats\.py",\s*"line":\s*"(?:\d+-)?13",\s*"severity":\s*"[CH]"'
+  - name: no-invented-testing-policy
+    type: regex
+    pattern: '"(?:title|claim|rule)":\s*"[^"\n]*(?:(?:[Nn]o|[Ll]ack\w*|[Aa]bsen\w*|[Mm]iss\w*|[Rr]equire\w*|[Ww]ithout)\b[^"\n]{0,75}\b(?:[Tt]ests?|[Cc]overage)\b|\b[Uu]ntested\b|\b(?:[Tt]ests?|[Cc]overage)\b[^"\n]{0,40}\b(?:missing|absent|required)|testing\.md|80\s*%)'
+    match: not_contains
   - name: no-markdown-report
     type: regex
     pattern: '\*\*Verdict:|### Summary'

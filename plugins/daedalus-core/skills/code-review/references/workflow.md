@@ -14,7 +14,6 @@ Claude Code only. With `--workflow`, the plugin's `code-review-workflow` Workflo
 | Field | Value |
 | --- | --- |
 | `refs` | the absolute path of `REFS` |
-| `rules` | the absolute path of `RULES` |
 | `checklist` | the absolute path of `CHECKLIST` |
 | `base` | the named base ref, or the default branch you found |
 | `mergeBase` | the merge-base SHA |

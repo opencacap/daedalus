@@ -1,16 +1,11 @@
 {
   "name": "daedalus-core",
-  "version": "0.12.0",
-  "description": "Shared engineering rules loaded at session start, plus the code-review skill with its optional per-repo review config and Claude Code Workflow orchestration, and the security-review skill, with Matt Pocock's skills as the engineering workflow.",
+  "version": "0.13.0",
+  "description": "Review code and security on demand against repository standards, with an optional review config and Claude Code Workflow orchestration.",
   "author": {
     "name": "opencacap"
   },
   "homepage": "https://github.com/opencacap/daedalus",
   "repository": "https://github.com/opencacap/daedalus",
-  "license": "MIT",
-  "dependencies": [
-    "mattpocock-skills@claude-plugins-official",
-    "caveman",
-    "ponytail"
-  ]
+  "license": "MIT"
 }

@@ -1,13 +1,13 @@
 ---
 name: spring-coding-standards
-description: "Spring Boot coding conventions: controller naming, constructor injection, centralized exception handling, project layout, configuration properties, and test slices. Use when writing or reviewing Java in a Spring Boot service, together with daedalus-java:java-coding-standards."
+description: "Spring Boot coding conventions: controller naming, constructor injection, centralized exception handling, project layout, configuration properties, and test slices. Use when writing or reviewing Java in a Spring Boot service."
 metadata:
   origin: ECC
 ---
 
 # Spring Coding Standards
 
-Spring Boot conventions that extend `daedalus-java:java-coding-standards`. Apply both.
+Spring Boot service conventions. For framework-agnostic Java guidance, `daedalus-java:java-coding-standards` is an optional companion.
 
 ## Naming
 

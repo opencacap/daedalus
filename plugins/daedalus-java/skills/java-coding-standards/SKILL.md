@@ -1,13 +1,13 @@
 ---
 name: java-coding-standards
-description: "Framework-agnostic Java (17+) coding standards: naming, immutability, Optional usage, streams, exceptions, generics, formatting, code smells, logging, null handling, and unit-test basics. Use when writing or reviewing Java code. For Spring Boot conventions, also use daedalus-springboot:spring-coding-standards."
+description: "Framework-agnostic Java (17+) coding standards: naming, immutability, Optional usage, streams, exceptions, generics, formatting, code smells, logging, null handling, and unit-test basics. Use when writing or reviewing Java code."
 metadata:
   origin: ECC
 ---
 
 # Java Coding Standards
 
-Standards for readable, maintainable Java (17+) code. Framework conventions live in framework skills; for Spring Boot, apply `daedalus-springboot:spring-coding-standards` on top of this skill.
+Standards for readable, maintainable Java (17+) code. For Spring Boot conventions, `daedalus-springboot:spring-coding-standards` is an optional companion.
 
 ## When to Use
 

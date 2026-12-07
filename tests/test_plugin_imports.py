@@ -37,8 +37,11 @@ class ImpeccableLauncherTest(unittest.TestCase):
                         env=env, cwd=directory, capture_output=True, text=True, timeout=10,
                     )
                     self.assertEqual(result.returncode, 7, result.stderr)
-                    self.assertEqual(result.stdout.splitlines(), [expected,
-                        str(LAUNCHER.parent.parent), directory, 'live', 'a target with spaces'])
+                    mode_seen, skill_dir, working_dir, *args = result.stdout.splitlines()
+                    self.assertEqual(mode_seen, expected)
+                    self.assertEqual(skill_dir, str(LAUNCHER.parent.parent))
+                    self.assertTrue(os.path.samefile(working_dir, directory))
+                    self.assertEqual(args, ['live', 'a target with spaces'])
 
     def test_each_hook_forwards_payload_through_bundled_launcher(self):
         hooks = json.loads((PLUGIN / 'hooks/hooks.json').read_text())['hooks']

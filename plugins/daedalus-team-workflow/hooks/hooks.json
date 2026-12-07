@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cat \"${CLAUDE_PLUGIN_ROOT}\"/rules/*.md",
+            "command": "printf 'Installed session naming guide: %s\\n' \"${CLAUDE_PLUGIN_ROOT}/skills/setup/session-names.md\" && cat \"${CLAUDE_PLUGIN_ROOT}\"/rules/*.md",
             "timeout": 5,
             "statusMessage": "Loading daedalus rules..."
           }

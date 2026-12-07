@@ -1,12 +1,11 @@
 {
   "name": "daedalus-nextjs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Next.js 16+ and Turbopack guidance.",
   "author": {
     "name": "opencacap"
   },
   "homepage": "https://github.com/opencacap/daedalus",
   "repository": "https://github.com/opencacap/daedalus",
-  "license": "MIT",
-  "dependencies": ["daedalus-react"]
+  "license": "MIT"
 }

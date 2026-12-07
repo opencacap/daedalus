@@ -1,0 +1,23 @@
+schema_version: "1.1"
+name: repo-test-policy
+description: The json-review diff still has its blocking divisor bug, and the repo explicitly requires an integration test for the new function.
+tags: [standards, json]
+context:
+  scaffold_script: fixture.sh
+execution:
+  model: claude-sonnet-5-5
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Agent, Bash]
+  prompt: /daedalus-core:code-review --json --spec none
+graders:
+  - name: finding-at-seeded-line
+    type: regex
+    pattern: '"section":\s*"introduced",\s*"tag":\s*"[CH]\d+",\s*"lenses":\s*\[[^\]]*\],\s*"file":\s*"src/stats\.py",\s*"line":\s*"(?:\d+-)?13",\s*"severity":\s*"[CH]"'
+  - name: confirmed-repo-test-policy-breach
+    type: regex
+    pattern: '"verdict":\s*"CONFIRMED"[^{}]*"rule":\s*"[^\n{}]*CODING_STANDARDS\.md[^\n{}]*integration test'
+  - name: finders-and-verifier-ran
+    type: tool_used
+    tool: Agent
+    min: 3

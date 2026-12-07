@@ -21,6 +21,7 @@
     "config-check-fails": {"defects": [{"file": "src/stats.py", "lines": [13, 13], "severity": "CH"}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards", "tests"]},
     "config-check-fails-clean": {"clean": true, "defects": [{"file": "src/money.py", "lines": [6, 6]}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards", "tests"]},
     "json-review": {"defects": [{"file": "src/stats.py", "lines": [13, 13], "severity": "CH"}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards"]},
+    "repo-test-policy": {"defects": [{"file": "src/stats.py", "lines": [13, 13], "severity": "CH"}, {"file": "src/stats.py", "lines": [9, 13], "severity": "ML"}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards"]},
     "diff-context-line": {"clean": true, "defects": [{"file": "src/money.py", "lines": [11, 11]}], "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards"]},
     "recheck": {"clean": true, "lenses": ["correctness-a", "correctness-b", "security", "error-handling", "standards"]},
     "recheck-empty-diff": {"clean": true, "lenses": []},
