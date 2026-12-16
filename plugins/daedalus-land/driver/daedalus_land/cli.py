@@ -195,8 +195,7 @@ def main(argv=None):
     result = posted = None
     try:
         repo = git(Path.cwd(), "rev-parse", "--show-toplevel").strip()
-        options = {"full": args.full, "budget": args.budget, "path": args.path, "spec": args.spec,
-                   "noChecks": args.phase == "review"}
+        options = {"full": args.full, "budget": args.budget, "path": args.path, "spec": args.spec}
         adapter, before, target = None, None, args.target
         if args.pr:
             adapter, start, target = begin(repo, args.pr, args.target, args.read_credential, args.bot)

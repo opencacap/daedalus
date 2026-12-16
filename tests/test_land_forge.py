@@ -632,14 +632,15 @@ class PhaseSuite:
         self.assertEqual((second.report["round"], second.report["kind"]), (2, "delta"))
         self.assertEqual(second.state["revision"], 2)
 
-    def test_the_review_phase_passes_no_checks_to_the_code_review_and_a_local_round_does_not(self):
+    def test_every_round_passes_no_checks_to_the_code_review(self):
+        # The review session allows git commands only, so the project's own checks could never run in it.
         self.push(**{"src/app.py": numbered(20) + ADDED})
 
         in_ci = self.review_phase("ci", replay=[recorded(core_report())])
         local = self.review("local", replay=[recorded(core_report())])
 
         self.assertIn(" --no-checks", in_ci.report["calls"][0]["prompt"])
-        self.assertNotIn("--no-checks", local.report["calls"][0]["prompt"])
+        self.assertIn(" --no-checks", local.report["calls"][0]["prompt"])
 
     @unittest.skipUnless(os.name == "posix", "the fake claude executable needs POSIX exec bits")
     def test_the_publish_phase_posts_the_directory_and_runs_no_model(self):

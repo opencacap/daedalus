@@ -38,6 +38,8 @@ python3 plugins/daedalus-land/driver/land.py https://github.com/acme/widgets/pul
 
 A round takes the head SHA and the target branch from the PR. It stops when the checkout is not at that head, or has uncommitted changes, so it never reviews stale or unpushed code. It reads the target as `origin/<branch>`: run `git fetch origin` first, or name another ref with `--target`.
 
+A round never runs the project's own checks, such as tests or linters that the review config lists. The code review gets `--no-checks` in every round, local or in CI: the review session may run git commands only, and its sandbox hides the home directory, so those commands could not run there. Run them in the project's own hooks or CI.
+
 Without a forge, a round runs from a state file, for evals and tests:
 
 ```sh
@@ -62,7 +64,7 @@ The first round has no state yet: name a state file that does not exist. For eve
 | `--replay <file>` | Replay recorded runner results instead of calling `claude`. For tests and evals. |
 | `--step-timeout <seconds>` | Stop a model step after this long. The default is one hour. The round is then `incomplete` with `review failed: claude timed out after <seconds> seconds`. |
 | `--phase pending` | In CI: set the status check of the PR's head to `pending`, with the config's credential. No model runs, and no directory is read. |
-| `--phase review` | In CI: run the round, write it to `--dry-run <dir>`, post nothing, and set no status. The code review gets `--no-checks`. Needs the two options below. |
+| `--phase review` | In CI: run the round, write it to `--dry-run <dir>`, post nothing, and set no status. Needs the two options below. |
 | `--read-credential <env:NAME \| file:path>` | With `--phase review`: the read-only token to read the forge with. The config's credential is then never resolved. |
 | `--bot <login>` | With `--phase review`: the identity that posts. The read token is another identity, and the state is in the bot's comment. |
 | `--phase publish` | In CI: post the round in `--dry-run <dir>` with the config's credential, after the [checks](#the-dry-run-directory) on it. No model runs. When the directory is missing or empty, the review job left no round: the PR's head gets `incomplete: review job produced no round`, and the exit status is 1. |
