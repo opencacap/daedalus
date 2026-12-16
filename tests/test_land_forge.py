@@ -424,10 +424,24 @@ class PublishSuite:
                 self.assertEqual(self.fake.requests, [])
                 (self.out("r1") / file).write_text(original[file], encoding="utf-8")
 
-    def test_a_round_over_budget_says_how_to_raise_the_budget_for_one_run_on_this_forge(self):
+    def test_a_first_round_that_is_incomplete_sets_the_status_and_posts_no_state_comment(self):
         self.push(**{"src/app.py": numbered(20) + ADDED})
 
-        self.round("r1", replay=[recorded(cost=20.5, error="budget")])
+        first = self.round("r1", replay=[recorded(error="failed", detail="claude exited with status 1")])
+
+        self.assertEqual(first.outcome, {"posted": True, "gate": first.gate, "reasons": [], "comment": None})
+        self.assertEqual(self.fake.writes, ["status"])
+        self.assertEqual(self.fake.statuses, [(first.payload["head"], "failing",
+                                               "incomplete: review failed: claude exited with status 1")])
+        second = self.round("r2", replay=[recorded(core_report(finding(line="22")))])
+        self.assertEqual(second.report["round"], 1)  # the incomplete round left no state behind
+        self.assertEqual(self.fake.writes, ["status", "block", "state", "status"])
+
+    def test_a_round_over_budget_says_how_to_raise_the_budget_for_one_run_on_this_forge(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.round("r1", replay=[recorded(core_report())])  # a state comment exists once a round passes
+
+        self.round("r2", "--full", replay=[recorded(cost=20.5, error="budget")])
 
         self.assertIn("## PR review: incomplete: budget exceeded ($20.50 of $20.00); raise the budget for one run with "
                       f"`--budget`{self.fake.BUDGET_HINT}\n", self.fake.state_body)
@@ -448,15 +462,17 @@ class PublishSuite:
 
     def test_a_round_sizes_its_state_for_the_forges_comment_limit(self):
         limit = self.adapter().comment_limit
-        self.push(**{"src/app.py": numbered(20) + ADDED})
-        large = finding(line="22", code=os.urandom(limit).hex())  # random text does not compress
+        self.first_round()
+        self.next_push()
+        large = finding(line="23", code=os.urandom(limit).hex())  # random text does not compress
 
-        first = self.round("r1", replay=[recorded(core_report(large))])
+        second = self.round("r2", replay=[recorded(core_report(large, recheck=[rechecked("F1")])),
+                                         recorded({"matches": []}, cost=0.01)])
 
         # The round itself is incomplete, so nothing of it is posted, and its state comment still fits.
-        self.assertRegex(first.gate["reasons"][0], rf"^state over budget \(\d+ of {limit} characters\)$")
-        self.assertEqual(self.fake.writes, ["state", "status"])
-        self.assertEqual(self.fake.state["findings"], [])
+        self.assertRegex(second.gate["reasons"][0], rf"^state over budget \(\d+ of {limit} characters\)$")
+        self.assertEqual(self.fake.writes[-2:], ["state", "status"])
+        self.assertEqual([found["id"] for found in self.fake.state["findings"]], ["F1"])
 
     def test_a_round_for_a_commit_outside_the_pr_is_rejected_and_nothing_is_written(self):
         self.push(**{"src/app.py": numbered(20) + ADDED})

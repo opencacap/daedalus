@@ -268,6 +268,8 @@ def publish(adapter, directory, post=None):
 
     `post` is the `post` section of the config, for the icon and the badge of the state comment.
 
+    `comment` is None when the round is incomplete and no state comment exists yet: only the status is set.
+
     `posted` is False when the round did not reach the forge: the state was edited by someone else, it
     changed during the round, or it does not fit in a comment. The gate is then `incomplete`. A directory
     that is malformed raises Rejected before any request, and a forge failure partway raises ForgeError.
@@ -303,6 +305,11 @@ def publish(adapter, directory, post=None):
                   "blocking": [], "reasons": reasons}
         adapter.set_status(head, "incomplete", failed["summary"], link)
         return {"posted": False, "gate": failed, "reasons": reasons, "comment": current["comment"]}
+    if decided["state"] == "incomplete" and not current["comment"]:
+        # No round has completed and an incomplete round holds no finding: the status check alone says why,
+        # and the PR gets no state comment until there is something to keep.
+        adapter.set_status(head, "incomplete", decided["summary"])
+        return {"posted": True, "gate": decided, "reasons": [], "comment": None}
 
     comment = current["comment"]
     try:

@@ -40,7 +40,7 @@ A round can take several minutes. If your shell tool cannot wait that long, run 
 
 ## 3. Report
 
-- **Exit status 0:** the round ran. Reply with the driver's first line, which is the round and the gate (`pass`, `blocked`, or `incomplete`, with the reasons), and its second line: the link to the state comment, or the dry-run directory. Name the directory's files when the person asked for a preview: `payload.json`, `state-comment.md`, `state.json`, `gate.json`, `round.json`.
+- **Exit status 0:** the round ran. Reply with the driver's first line, which is the round and the gate (`pass`, `blocked`, or `incomplete`, with the reasons), and its second line: the link to the state comment, the dry-run directory, or that only the status check was set because no round has completed yet. Name the directory's files when the person asked for a preview: `payload.json`, `state-comment.md`, `state.json`, `gate.json`, `round.json`.
 - **Exit status 1:** the round ran and was not posted, or not in full. Reply with the driver's message, which follows `land.py:`.
 - **Exit status 2:** the round could not start. Reply with the driver's message, which follows `land.py:`.
 

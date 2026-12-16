@@ -74,6 +74,13 @@ def settled_target(repo, pr, named_target, settings, first):
     return target
 
 
+def where(adapter, posted):
+    """Return the line that says where a posted round went."""
+    if posted["comment"] is None:
+        return "Status check set; no state comment until a round completes"
+    return f"Posted to {adapter.link(posted['comment'])}"
+
+
 def pending_phase(url, named_target):
     """Set the status check of the PR's head to `pending`, and return the exit status. No model runs here.
 
@@ -119,7 +126,7 @@ def publish_phase(url, named_target, directory):
         print(f"land.py: the round was not posted: {'; '.join(posted['reasons'])}", file=sys.stderr)
         return 1
     print(posted["gate"]["summary"])
-    print(f"Posted to {adapter.link(posted['comment'])}")
+    print(where(adapter, posted))
     return 0
 
 
@@ -243,5 +250,5 @@ def main(argv=None):
         print(f"land.py: round {report['round']} was not posted: {'; '.join(posted['reasons'])}", file=sys.stderr)
         return 1
     print(f"Round {report['round']} ({report['kind']}): {posted['gate']['summary']}")
-    print(f"Posted to {adapter.link(posted['comment'])}")
+    print(where(adapter, posted))
     return 0
