@@ -3,7 +3,7 @@
 `connect(url, settings)` returns the adapter of the forge that the PR or MR URL names. The rest of the
 driver calls only the operations in OPERATIONS, and reads only these shapes:
 
-    pull request   {"head", "target", "targetSha", "author", "open", "draft", "fork"}
+    pull request   {"head", "target", "targetSha", "author", "open", "draft", "fork", "title", "body"}
     comment        {"id", "thread", "author", "bot", "body", "path", "line", "commit", "createdAt"}
     reply          a comment, plus "permission": "write" | "read" | "none", and "cursor": the cursor after this reply
     anchor         {"path", "side": "new" | "old", "startLine", "line", "headSha"}, as `payload.anchor` builds it
@@ -33,6 +33,8 @@ The operations:
     reply(thread_id, body)              a reply in a thread; returns it
     set_status(sha, state, summary, url)  the status check of a commit
     link(comment_id)                    the comment's URL for a person
+    git_auth(url)                       the HTTP header git fetches the repository at `url` with, or None when
+                                        the credential cannot reach it (another host, or an App not installed)
 
 and the attributes `comment_limit`, the longest comment body the forge takes, in characters, and `hints`,
 what the gate summary adds on this forge (see `gate.decide`).
@@ -42,6 +44,7 @@ No adapter has an operation that resolves a thread, approves, requests changes, 
 Everything a forge returns is untrusted. An adapter checks the shape of what it reads, and it never puts a
 credential in a URL, an error, or a log.
 """
+import base64
 import http.client
 import json
 import re
@@ -53,7 +56,8 @@ import urllib.request
 from ..gitio import SHA, Stop  # noqa: F401  (SHA: for the adapters)
 
 OPERATIONS = ("identity", "pull_request", "commits", "comments", "replies", "resolved", "permission", "last_editor",
-              "read_comment", "post_note", "post_block", "edit_comment", "reply", "set_status", "link")
+              "read_comment", "post_note", "post_block", "edit_comment", "reply", "set_status", "link",
+              "git_auth")
 # All provisional: see the README.
 TIMEOUT_SECONDS = 30  # one HTTP call
 READ_RETRIES = 2  # reruns of a read that failed in transit or with a 5xx; a write is never sent twice
@@ -78,6 +82,18 @@ class ForgeError(Stop):
     def __init__(self, message, status=None):
         super().__init__(message)
         self.status = status
+
+
+def basic_auth(user, token):
+    """Return the header with which git sends `token` over HTTPS."""
+    return "Authorization: Basic " + base64.b64encode(f"{user}:{token}".encode("utf-8")).decode("ascii")
+
+
+def repository_path(web, url):
+    """Return `owner/name` of the repository at `url` on the forge at `web`, or None for a URL elsewhere."""
+    found = re.fullmatch(re.escape(web) + r"/([\w.-]+(?:/[\w.-]+)+)/?", url)
+    path = found and found[1].removesuffix(".git")
+    return path if path and not {".", ".."} & set(path.split("/")) else None
 
 
 def checked_url(url, key):

@@ -210,14 +210,20 @@ def main(argv=None):
             except (OSError, ValueError):
                 raise Stop(f"replies file {args.replies_file} is missing or is not JSON") from None
         # Without --dry-run the round is still written to a directory, and that directory is what is posted.
-        with tempfile.TemporaryDirectory(prefix="daedalus-land-round-") as scratch:
+        # The spec snapshot has its own directory, which the review may read and which is never posted.
+        with tempfile.TemporaryDirectory(prefix="daedalus-land-round-") as scratch, \
+                tempfile.TemporaryDirectory(prefix="daedalus-land-spec-") as spec_dir:
             out = Path(args.dry_run or scratch).resolve()
             out.mkdir(parents=True, exist_ok=True)
+            spec_dir = Path(spec_dir).resolve()
+            options.update(specDir=str(spec_dir), pr=start["pr"] if adapter else None,
+                           gitAuth=adapter.git_auth if adapter else None)
             if args.replay:
                 run = runner.replay_runner(args.replay)
             else:
                 core = runner.core_plugin_dir(args.core_plugin_dir, LAND_DIR)
-                run = runner.claude_runner(repo, [core, LAND_DIR], [out], os.environ.get("DAEDALUS_LAND_CLAUDE", "claude"),
+                run = runner.claude_runner(repo, [core, LAND_DIR], [out, spec_dir],
+                                           os.environ.get("DAEDALUS_LAND_CLAUDE", "claude"),
                                            args.step_timeout or runner.TIMEOUT_SECONDS)
             if adapter and not args.dry_run and before["gate"]["head"] != start["pr"]["head"]:
                 adapter.set_status(start["pr"]["head"], "pending", PENDING)

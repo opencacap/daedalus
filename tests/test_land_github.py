@@ -4,6 +4,7 @@ Covered here: the GitHub App credential, the credential references, the bot logi
 the fallback for a review GitHub refuses, pagination, where the credential may be sent, and one round posted
 by the driver CLI itself. The suites that every forge shares are in `test_land_forge.py`.
 """
+import base64
 import json
 import os
 import shutil
@@ -243,6 +244,17 @@ class GitHubAppTest(GitHubCase):
         posts = [r for r in self.fake.requests if r["kind"]]
         self.assertEqual({r["auth"] for r in posts}, {f"Bearer {self.fake.token}"})
         self.assertNotIn("/user", [r["path"] for r in self.fake.requests])
+
+    def test_git_auth_mints_a_read_only_token_for_a_spec_repository_of_another_owner(self):
+        adapter = self.adapter()
+
+        header = adapter.git_auth("https://github.com/other-org/specs.git")
+
+        self.assertEqual(self.fake.app["minted"][-1], {"repositories": ["specs"], "permissions": {"contents": "read"}})
+        token = base64.b64encode(f"x-access-token:{self.fake.token}".encode()).decode()
+        self.assertEqual(header, f"Authorization: Basic {token}")
+        self.assertIsNone(adapter.git_auth("https://gitlab.com/other-org/specs"), "another host gets no credential")
+        self.assertIsNone(adapter.git_auth("https://github.com/other-org/../specs"))
 
     def test_a_token_signed_with_another_key_is_refused_and_the_key_is_not_shown(self):
         other = self.tmp / "other.pem"

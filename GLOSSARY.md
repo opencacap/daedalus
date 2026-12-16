@@ -56,6 +56,10 @@ _Avoid_: blocker, must-fix
 The one comment that the bot owns on a pull request. It shows the gate and the latest review round, and it carries everything a PR review remembers between rounds.
 _Avoid_: summary comment, status comment, sticky comment
 
+**Spec snapshot**:
+The spec that a full round reviews against: the pull request's description, and copies of the spec repositories that the PR review config names, taken by the driver at a ref before the review. The review session reads the copies only, never the repositories.
+_Avoid_: spec bundle, spec cache
+
 **Held finding**:
 A finding first reported outside a delta round's changes that matches no known finding. It is remembered without an id, and it is not posted, ruled on, or blocking until a later round's changes reach it.
 _Avoid_: pending finding, hidden finding, deferred finding

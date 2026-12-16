@@ -12,7 +12,7 @@ import urllib.parse
 from .. import credential
 from ..gitio import Stop
 from ..state import FINDING_MARKER, one_line
-from . import BRANCH, HUNK, MAX_PAGES, ON_FILE, ON_FILE_LINE, SHA, ForgeError, checked_url
+from . import BRANCH, HUNK, MAX_PAGES, ON_FILE, ON_FILE_LINE, SHA, ForgeError, basic_auth, checked_url, repository_path
 
 MR_URL = re.compile(r"https://([A-Za-z0-9.-]+)/((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+)/-/merge_requests/(\d+)/?")
 # A note on the MR is `notes/<id>`. A note in a thread on code also names its discussion, which a reply needs.
@@ -118,7 +118,7 @@ class GitLab:
     comment_limit, hints = COMMENT_LIMIT, HINTS
 
     def __init__(self, api, web, project, number, token, client):
-        self.api, self.client, self.token = api, client, token
+        self.api, self.web, self.client, self.token = api, web, client, token
         self.graphql = (api[:-len("/v4")] if api.endswith("/api/v4") else api) + "/graphql"
         self.project = f"/projects/{urllib.parse.quote(project, safe='')}"
         self.mr = f"{self.project}/merge_requests/{number}"
@@ -176,7 +176,12 @@ class GitLab:
                 "head": head, "target": target, "targetSha": target_sha, "author": self.author(raw),
                 "open": raw["state"] == "opened", "draft": bool(raw.get("draft")),
                 "fork": raw["source_project_id"] != raw["target_project_id"],
+                "title": str(raw.get("title") or ""), "body": str(raw.get("description") or ""),
             }
+
+    def git_auth(self, url):
+        """Return the header that git fetches a project of this host with: the configured token."""
+        return basic_auth("oauth2", self.token) if repository_path(self.web, url) else None
 
     def commits(self):
         with shaped("a commit"):

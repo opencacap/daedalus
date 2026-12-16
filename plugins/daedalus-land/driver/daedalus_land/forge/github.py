@@ -10,7 +10,7 @@ import urllib.parse
 from .. import credential
 from ..gitio import Stop
 from ..state import finding_marker, one_line
-from . import BRANCH, HUNK, MAX_PAGES, ON_FILE, ON_FILE_LINE, SHA, ForgeError, checked_url
+from . import BRANCH, HUNK, MAX_PAGES, ON_FILE, ON_FILE_LINE, SHA, ForgeError, basic_auth, checked_url, repository_path
 
 PR_URL = re.compile(r"https://([A-Za-z0-9.-]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)/?")
 COMMENT_ID = re.compile(r"(issues|pulls)/comments/(\d+)")
@@ -90,7 +90,7 @@ class GitHub:
     comment_limit, hints = COMMENT_LIMIT, HINTS
 
     def __init__(self, api, web, owner, repo, number, secret, app_id, client, now=time.time):
-        self.api, self.client, self.now = api, client, now
+        self.api, self.web, self.client, self.now = api, web, client, now
         self.graphql = api[:-len("/v3")] + "/graphql" if api.endswith("/api/v3") else api + "/graphql"
         self.owner, self.repo_name, self.number = owner, repo, number
         self.repo = f"/repos/{owner}/{repo}"
@@ -168,7 +168,26 @@ class GitHub:
                 "head": head, "target": target, "targetSha": target_sha, "author": author(raw)[0],
                 "open": raw["state"] == "open", "draft": bool(raw.get("draft")),
                 "fork": (raw["head"].get("repo") or {}).get("full_name") != raw["base"]["repo"]["full_name"],
+                "title": str(raw.get("title") or ""), "body": str(raw.get("body") or ""),
             }
+
+    def git_auth(self, url):
+        """Return the header that git fetches a repository of this host with. An App mints a read-only token
+        for that repository's own installation, which may be another owner's."""
+        path = repository_path(self.web, url)
+        if not path or path.count("/") != 1:
+            return None
+        owner, name = path.split("/")
+        if not self.app_id or (owner, name) == (self.owner, self.repo_name):
+            return basic_auth("x-access-token", self.bearer())
+        signed = self.app_token()
+        installation = self.send("GET", f"/repos/{owner}/{name}/installation", bearer=signed, missing=True)
+        if installation is None:
+            return None
+        with shaped("an installation token"):
+            minted = self.send("POST", f"/app/installations/{int(installation['id'])}/access_tokens",
+                               {"repositories": [name], "permissions": {"contents": "read"}}, bearer=signed, write=False)
+            return basic_auth("x-access-token", str(minted["token"]))
 
     def commits(self):
         """Return the SHAs of the PR's commits. GitHub lists 250 of them at most."""

@@ -15,14 +15,18 @@ class Stop(Exception):
     """The round cannot run. The message is the whole explanation, shown to the person who started it."""
 
 
-def git(repo, *args, check=True):
-    """Return the stdout of one git command, or None when it fails and `check` is off. A command that hangs stops the round."""
+def git(repo, *args, check=True, env=None):
+    """Return the stdout of one git command, or None when it fails and `check` is off. A command that hangs stops the round.
+
+    `env` adds to the environment, such as the header that `spec` fetches a private repository with.
+    """
     try:
         done = subprocess.run(
             ["git", "-c", "core.quotepath=off", *args],
             cwd=repo, capture_output=True, text=True, encoding="utf-8", errors="replace",
             # No command may wait for a person: a fetch that needs a password fails instead.
-            stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=GIT_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL, env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})},
+            timeout=GIT_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
         raise Stop(f"git {' '.join(args)} timed out after {GIT_TIMEOUT_SECONDS} seconds") from None

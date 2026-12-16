@@ -22,6 +22,7 @@ DEFAULTS = {
     "budget": {"fullUsd": 20, "deltaUsd": 15},  # provisional, see the README
     "forge": {},
     "post": {"language": "en", "badgeUrl": None, "iconUrl": None},
+    "spec": {"repos": {}},
 }
 KEY = re.compile(r"([A-Za-z_][\w-]*):(?:[ ]+(.*))?")
 # What goes into the state comment as it is: no character that ends a Markdown link or an HTML attribute.
@@ -29,14 +30,18 @@ HTTPS_URL = re.compile(r"https://[^\s<>()\[\]\"'`\\]+")
 LANGUAGES = ("en",)  # the bot's own text is written in English only
 NUMBER = re.compile(r"-?\d+(\.\d+)?")
 WORDS = {"null": None, "~": None, "true": True, "false": False}
+SPEC_REPO_KEYS = {"url", "ref", "subdir", "refFrom"}
+# A ref becomes an argument of `git fetch`, so it may not start with a dash; `{1}` is a group of `refFrom`.
+REF = re.compile(r"[A-Za-z0-9{][A-Za-z0-9._/+{}-]*")
+PLACEHOLDER = re.compile(r"\{(\d+)\}")
 
 
 def scalar(text):
     """Return the value of a YAML scalar, or raise ValueError for what the subset does not cover."""
     if text[0] in "\"'":
         closed = re.fullmatch(r"""(["'])((?:(?!\1).)*)\1\s*(?:#.*)?""", text)
-        if not closed or "\\" in closed[2]:
-            raise ValueError
+        if not closed or closed[1] == '"' and "\\" in closed[2]:
+            raise ValueError  # a double-quoted escape; in single quotes a backslash is itself, as a pattern needs
         return closed[2]
     text = re.split(r"\s+#", text)[0].strip()
     if text[0] in "[{&*!|>%@`-" and not NUMBER.fullmatch(text) or ": " in text:
@@ -91,7 +96,10 @@ def merged(defaults, values, name, prefix=""):
         if isinstance(default, dict):
             if not isinstance(value, dict):
                 raise Stop(f"{name}: `{label}` must be a mapping")
-            out[key] = value if label == "forge" else merged(default, value, name, label + ".")
+            if label == "spec.repos":
+                out[key] = {repo: spec_repo(entry, name, f"{label}.{repo}") for repo, entry in value.items()}
+            else:
+                out[key] = value if label == "forge" else merged(default, value, name, label + ".")
         elif label == "path":
             if value not in ("workflow", "skill"):
                 raise Stop(f"{name}: `path` must be workflow or skill")
@@ -113,6 +121,37 @@ def merged(defaults, values, name, prefix=""):
         else:
             out[key] = value
     return out
+
+
+def spec_repo(entry, name, label):
+    """Return one `spec.repos` entry, checked: its url, ref, and optional subdir and refFrom."""
+    if not isinstance(entry, dict):
+        raise Stop(f"{name}: `{label}` must be a mapping")
+    for key in sorted(set(entry) - SPEC_REPO_KEYS):
+        raise Stop(f"{name}: unknown key `{label}.{key}`")
+    url, ref, subdir, ref_from = (entry.get(key) for key in ("url", "ref", "subdir", "refFrom"))
+    if not (isinstance(url, str) and HTTPS_URL.fullmatch(url)):
+        raise Stop(f"{name}: `{label}.url` must be an https URL")
+    if not isinstance(ref, str):
+        raise Stop(f"{name}: `{label}.ref` must be a string")
+    if not REF.fullmatch(ref) or ".." in ref:
+        raise Stop(f"{name}: `{label}.ref` must be a branch or tag name")
+    if subdir is not None and (not isinstance(subdir, str) or subdir.startswith("/") or ".." in subdir.split("/")):
+        raise Stop(f"{name}: `{label}.subdir` must be a path inside the repository")
+    if ref_from in (None, {}):
+        if PLACEHOLDER.search(ref):
+            raise Stop(f"{name}: `{label}.ref` has a {{{PLACEHOLDER.search(ref)[1]}}} and no `refFrom`")
+        return {"url": url, "ref": ref, "subdir": subdir, "refFrom": None}
+    if not isinstance(ref_from, dict) or set(ref_from) != {"file", "pattern"} or not all(
+            isinstance(value, str) for value in ref_from.values()):
+        raise Stop(f"{name}: `{label}.refFrom` must be a mapping of `file` and `pattern`")
+    try:
+        groups = re.compile(ref_from["pattern"]).groups
+    except re.error:
+        raise Stop(f"{name}: `{label}.refFrom.pattern` is not a regular expression") from None
+    if any(int(number) > groups or number == "0" for number in PLACEHOLDER.findall(ref)):
+        raise Stop(f"{name}: `{label}.ref` names a group that `refFrom.pattern` does not have")
+    return {"url": url, "ref": ref, "subdir": subdir, "refFrom": ref_from}
 
 
 def find_path(repo, base):

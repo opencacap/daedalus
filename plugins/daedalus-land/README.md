@@ -58,7 +58,7 @@ The first round has no state yet: name a state file that does not exist. For eve
 | `--full` | Run a full round. |
 | `--budget <usd>` | Replace the config's budget for this round. |
 | `--path workflow\|skill` | Replace the config's review path. |
-| `--spec <path \| issue \| none>` | The spec of a full round. Without it, the code review looks for the spec through the review config. When that leads to none, the driver reruns the review once with `--spec none`, and the round report says that the `spec` lens did not run. A delta round always passes `none`. |
+| `--spec <path \| issue \| none>` | The spec of a full round. Without it, the spec is the PR's description and the config's spec repositories ([The spec of a full round](#the-spec-of-a-full-round)); with neither, the code review looks for the spec through the review config. When that leads to none, the driver reruns the review once with `--spec none`, and the round report says that the `spec` lens did not run. A delta round always passes `none`. |
 | `--replies-file <path>` | With `--state-file`: the new replies, as JSON in the shape the driver reads from a forge (`rulings.read`). For tests and evals. |
 | `--core-plugin-dir <dir>` | The `daedalus-core` plugin directory. The default is the one next to this plugin, in a checkout or in the plugin cache. `DAEDALUS_LAND_CORE_PLUGIN_DIR` sets it too. |
 | `--replay <file>` | Replay recorded runner results instead of calling `claude`. For tests and evals. |
@@ -544,6 +544,8 @@ post:
   language: en                 # the bot's own text; only `en` for now
   badgeUrl: null               # an https URL: an image above the gate summary of the state comment
   iconUrl: null                # an https URL: a 20-pixel-high image before the badge
+spec:                          # see "The spec of a full round"
+  repos: {}
 ```
 
 The values above are the defaults, except `forge`, which is empty. The driver reads a subset of YAML: nested `key: value` mappings of scalars (strings, numbers, `true`, `false`, `null`), and `#` comments. A list, a flow mapping, a multi-line string, a tab in the indentation, an unknown key, or a value of the wrong type stops the round with the file and the line.
@@ -552,6 +554,33 @@ The values above are the defaults, except `forge`, which is empty. The driver re
 - `post.badgeUrl` and `post.iconUrl` must be `https` URLs with no space, quote, bracket, or backslash in them. Anything else stops the round. They are shown in the state comment as they are, so daedalus carries no project's name or image.
 
 One model reviews a round: the round's review model is the session model, and the finders and verifiers of the Workflow run on it too.
+
+## The spec of a full round
+
+A full round reviews the change against a spec: the pull request's own description, and snapshots of the spec repositories that the config names. Most projects keep their specs in a repository of their own, and the review session can reach neither that repository nor the network, so the driver takes the snapshot for it.
+
+```yaml
+spec:
+  repos:
+    docs:                                   # the name of its directory in the snapshot
+      url: https://github.com/acme/specs    # https only
+      ref: main                             # a branch or tag of that repository
+      subdir: screens                       # optional: copy only this directory
+    contract:
+      url: https://github.com/acme/api-contract
+      ref: 'v{1}-DEV.{2}'                   # {n}: group n of refFrom.pattern
+      refFrom:                              # optional: take parts of the ref from a file of the PR head
+        file: pyproject.toml
+        pattern: 'acme-api==([0-9.]+)\.dev([0-9]+)'
+```
+
+- Before the review of a full round, the driver fetches each repository at its ref, once and shallow, and copies its files (or its `subdir`) into a spec directory. It writes `SPEC.md` there: the PR's title and description, then each repository with its ref, the commit it took, and where its files are. The code review gets `--spec <spec directory>/SPEC.md`.
+- With no `spec.repos`, the PR's description alone is `SPEC.md`. With no description and no repositories, the code review looks for the spec itself, as before. A `--spec` on the command line wins over all of it, and nothing is fetched. A delta round never has a spec.
+- **Credentials.** The forge adapter gives git the header for a repository on its own host: a GitHub App mints a token for that repository's own installation, with `contents: read` only, so a spec repository of another owner works where the App is installed there too. A token credential is sent as it is. For any other host, or a repository where the App is not installed, git fetches with what the machine's own git can reach. The header goes to git through its environment, never into a URL, an argument, or the session. In CI, the review job's read token must reach the spec repositories.
+- **`refFrom`** reads its file at the PR head, so that a PR that bumps a pinned version is reviewed against the spec of that version. The file is untrusted, but it only fills a ref of a repository that the base branch's config names, and a ref that is not a plain branch or tag name stops the round.
+- **A repository that cannot be read makes the round incomplete** (`` spec repo `docs` could not be read: ... ``), and no review runs. So does a `refFrom.pattern` that matches nothing, and a snapshot over 200 MB: name a smaller `subdir`.
+- The round report notes what the spec was made of: `spec: the PR description, docs at main (abc1234)`.
+- The spec directory is not the dry-run directory: it is never posted, and it is removed when the round ends.
 
 ## Cost
 
@@ -569,7 +598,7 @@ The checkout under review is the PR's head. Its content is not trusted: a commen
 
 - runs inside the sandbox or not at all. Where the sandbox cannot run, Claude Code refuses to start, and the round is incomplete. No command can be retried outside the sandbox;
 - can write only in the checkout and in the temporary directory;
-- can read nothing under your home directory, except the checkout, its git directory, the dry-run directory, and the temporary copies of the plugins;
+- can read nothing under your home directory, except the checkout, its git directory, the dry-run directory, the spec directory, and the temporary copies of the plugins;
 - reaches no network host.
 
 Checked on macOS with Claude Code 2.1.326: a write next to the checkout and a read of a file elsewhere under the home directory both failed with `Operation not permitted`, a `git ls-remote` was refused, and a full round and a delta round completed.
@@ -657,6 +686,8 @@ These are defaults the spec left open. They may change with evidence.
 | State comment limit | On a PR, the forge's comment limit (65,536 characters on GitHub), less 160 characters for the ids of each new finding. With `--state-file`, 60,000 characters (`state.STATE_LIMIT`). |
 | A judge answer that names no usable finding | The reported finding is new. |
 | Reply caps | 4,000 characters of one reply, and 100 replies a round. |
+| Spec snapshot | One shallow fetch per repository and round, at most 200 MB as git archives it. The PR description in `SPEC.md` is cut at 20,000 characters. |
+| Spec credential | The forge's own, for a repository on its host; the machine's git for any other. |
 | Longest reason of a ruling, and longest quote of a verifier in a thread reply | 300 characters. |
 | Lines on single replies in one round report | 8, then `N more lines on replies are not shown`. Every ruling is in the state. |
 | The classifier's budget | The round's `--budget`, or `deltaUsd`: the call runs before the round has a kind. Its cost counts toward the round. |

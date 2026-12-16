@@ -150,6 +150,7 @@ class ConfigFormatTest(ConfigCase):
             "budget:\n  fullUsd: lots\n": "docs/agents/pr-review.yml: `budget.fullUsd` must be a number above 0",
             "budget: 5\n": "docs/agents/pr-review.yml: `budget` must be a mapping",
             "path: fast\n": "docs/agents/pr-review.yml: `path` must be workflow or skill",
+            "models:\n  judge: \"a\\\\b\"\n": "docs/agents/pr-review.yml line 2: only `key: value` mappings of scalars",
             "models:\n  judge: 5\n": "docs/agents/pr-review.yml: `models.judge` must be a string",
             "post:\n  language: ja\n": "docs/agents/pr-review.yml: `post.language` must be en: the bot's own text has no "
                                        "other language yet",

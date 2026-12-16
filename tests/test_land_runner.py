@@ -125,8 +125,11 @@ class ClaudeRunnerTest(unittest.TestCase):
         self.assertEqual(self.values(argv, "--allowedTools"), [
             "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git rev-parse *)", "Workflow",
         ])
-        # The session may read the review's reference files and the delta patch, which sit outside the checkout.
-        self.assertEqual(self.values(argv, "--add-dir"), [str(self.tmp / "out"), core["dir"]])
+        # The session may read the review's reference files, the delta patch, and the spec snapshot, which sit
+        # outside the checkout.
+        out, spec_dir, core_dir = self.values(argv, "--add-dir")
+        self.assertEqual((out, core_dir), (str(self.tmp / "out"), core["dir"]))
+        self.assertTrue(Path(spec_dir).name.startswith("daedalus-land-spec-"), spec_dir)
         self.assertNotIn("--bare", argv)
         self.assertNotIn("--fallback-model", argv)
         self.assertEqual(result.state["rounds"][0]["cost"], 1.5)
@@ -151,11 +154,13 @@ class ClaudeRunnerTest(unittest.TestCase):
                          {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
                           "autoAllowBashIfSandboxed": False})
         # Nothing under the home directory is readable but the checkout, its git directory, the dry-run
-        # directory, and the plugin copies. No host is reachable.
+        # directory, the spec snapshot, and the plugin copies. No host is reachable.
         self.assertEqual(sandbox["filesystem"]["denyRead"], [str(Path.home())])
-        self.assertEqual(sandbox["filesystem"]["allowRead"],
+        readable = sandbox["filesystem"]["allowRead"]
+        self.assertEqual(readable[:3] + readable[4:],
                          [str(self.repo.root), str(self.repo.root / ".git"), str(self.tmp / "out"),
                           str(Path(call["plugins"][0]["dir"]).parent)])
+        self.assertTrue(Path(readable[3]).name.startswith("daedalus-land-spec-"), readable[3])
         self.assertEqual(sandbox["network"], {"allowedDomains": [], "strictAllowlist": True})
 
     def test_git_in_the_session_reads_no_user_or_system_config_and_has_no_external_diff(self):

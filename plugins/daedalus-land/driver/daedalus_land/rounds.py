@@ -9,7 +9,7 @@ import json
 import shlex
 from pathlib import Path
 
-from . import config, delta, gate, matching, payload, recheck, rulings
+from . import config, delta, gate, matching, payload, recheck, rulings, spec
 from . import state as states
 from .gitio import Stop, commit, fetch, merge_base
 from .state import brief, money
@@ -264,8 +264,15 @@ def run_round(repo, target, state, options, runner, workdir):
     for stale in (patch, known):
         stale.unlink(missing_ok=True)  # the directory may hold an earlier round
     if kind == "full":
-        # With no --spec, the code review looks for the spec through the review config.
-        prompt = f"/daedalus-core:code-review {target} --json" + (f" --spec {options['spec']}" if options.get("spec") else "")
+        # A --spec of the command line wins. Otherwise the spec is the PR description and the spec repositories
+        # of the config; with neither, the code review looks for the spec through the review config.
+        named = options.get("spec")
+        if not named and options.get("specDir") and not reasons:
+            built, more, failed = spec.build(repo, head, settings["spec"]["repos"], options.get("pr"),
+                                             options.get("gitAuth"), options["specDir"])
+            notes, named = notes + more, built and shlex.quote(str(built))
+            reasons.extend(failed)
+        prompt = f"/daedalus-core:code-review {target} --json" + (f" --spec {named}" if named else "")
     elif kind == "delta" and (changed["patch"] or due):
         # With an empty patch the code review starts no finder and only rechecks.
         patch.write_text(changed["patch"], encoding="utf-8")

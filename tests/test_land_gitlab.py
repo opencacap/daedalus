@@ -5,6 +5,7 @@ SHAs, GitLab.com's limit of 60 notes a minute, who may give a ruling, a thread t
 itself, the last editor, the commit status, where the credential may be sent, and one round posted by the
 driver CLI itself. The suites that every forge shares are in `test_land_forge.py`.
 """
+import base64
 import hashlib
 import os
 import unittest
@@ -336,6 +337,14 @@ class CredentialTest(GitLabCase):
                     self.connect(settings.pop("credential", self.TOKEN), **settings)
                 self.assertNotIn("secret", str(raised.exception))
         self.assertEqual(self.fake.requests, [])
+
+    def test_git_auth_sends_the_token_to_a_project_of_this_host_only(self):
+        with mock.patch.dict(os.environ, self.fake.env):
+            adapter = self.connect(self.TOKEN)
+
+        token = base64.b64encode(f"oauth2:{self.fake.token}".encode()).decode()
+        self.assertEqual(adapter.git_auth("https://gitlab.com/group/sub/specs.git"), f"Authorization: Basic {token}")
+        self.assertIsNone(adapter.git_auth("https://github.com/group/specs"))
 
     def test_a_self_managed_host_and_a_subgroup_get_their_own_api_urls(self):
         with mock.patch.dict(os.environ, self.fake.env):
