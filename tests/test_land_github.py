@@ -245,10 +245,15 @@ class GitHubAppTest(GitHubCase):
         self.assertEqual({r["auth"] for r in posts}, {f"Bearer {self.fake.token}"})
         self.assertNotIn("/user", [r["path"] for r in self.fake.requests])
 
-    def test_git_auth_mints_a_read_only_token_for_a_spec_repository_of_another_owner(self):
+    def test_git_auth_reaches_another_owner_only_when_the_person_running_the_driver_names_it(self):
         adapter = self.adapter()
 
-        header = adapter.git_auth("https://github.com/other-org/specs.git")
+        with mock.patch.dict(os.environ, {"DAEDALUS_LAND_SPEC_OWNERS": ""}):
+            self.assertIsNone(adapter.git_auth("https://github.com/other-org/specs"))
+        self.assertEqual(self.fake.app["minted"], [], "the repo's config alone cannot reach another owner")
+
+        with mock.patch.dict(os.environ, {"DAEDALUS_LAND_SPEC_OWNERS": "someone, Other-Org"}):
+            header = adapter.git_auth("https://github.com/other-org/specs.git")
 
         self.assertEqual(self.fake.app["minted"][-1], {"repositories": ["specs"], "permissions": {"contents": "read"}})
         token = base64.b64encode(f"x-access-token:{self.fake.token}".encode()).decode()

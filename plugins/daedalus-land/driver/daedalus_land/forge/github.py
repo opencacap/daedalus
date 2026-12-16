@@ -3,6 +3,7 @@
 The gate is a commit status, which a GitHub App and a plain token can both set. A check run needs an App.
 """
 import contextlib
+import os
 import re
 import time
 import urllib.parse
@@ -26,6 +27,7 @@ STATUS_CONTEXT = "daedalus-land"
 STATUS_CHARS = 140
 STATUS = {"pending": "pending", "pass": "success", "blocked": "failure", "incomplete": "failure"}
 SIDES = {"new": "RIGHT", "old": "LEFT"}
+SPEC_OWNERS = "DAEDALUS_LAND_SPEC_OWNERS"  # other owners whose spec repositories an App may read
 TOKEN_SECONDS = 3000  # an installation token lasts an hour: a new one is minted after 50 minutes
 CREDENTIAL_KEYS = {"token": {"kind", "token"}, "github-app": {"kind", "appId", "privateKey"}}
 
@@ -180,6 +182,11 @@ class GitHub:
         owner, name = path.split("/")
         if not self.app_id or (owner, name) == (self.owner, self.repo_name):
             return basic_auth("x-access-token", self.bearer())
+        # An App may be installed for many owners, and the repo's config names the URL. Another owner's
+        # repository is reached only when the person who runs the driver names that owner.
+        allowed = {item.strip().lower() for item in os.environ.get(SPEC_OWNERS, "").split(",") if item.strip()}
+        if owner.lower() != self.owner.lower() and owner.lower() not in allowed:
+            return None
         signed = self.app_token()
         installation = self.send("GET", f"/repos/{owner}/{name}/installation", bearer=signed, missing=True)
         if installation is None:
