@@ -5,7 +5,7 @@ from pathlib import Path
 
 from land_fixtures import Repo, core_report, numbered, recorded, run_round
 
-POINTER = "## Agent skills\n\n### PR review\n\nConfig for `daedalus-land`. See `docs/agents/land.yml`.\n"
+POINTER = "## Agent skills\n\n### Quality gate\n\nConfig for `daedalus-land`. See `docs/agents/land.yml`.\n"
 # The example of the spec, with other values, so that a default never passes for a value that was read.
 CONFIG = """\
 path: skill                    # or: workflow
@@ -82,7 +82,7 @@ class ConfigAtMergeBaseTest(ConfigCase):
         call, report = self.call(repo)
 
         self.assertEqual((call["model"], call["budgetUsd"]), ("model-full", 7))
-        self.assertEqual(report["notes"], ["this PR changes the PR review config; the base version was used"])
+        self.assertEqual(report["notes"], ["this PR changes the quality gate config; the base version was used"])
 
     def test_a_config_added_on_the_pr_head_is_ignored(self):
         repo = self.repo()
@@ -101,7 +101,7 @@ class ConfigAtMergeBaseTest(ConfigCase):
 
         self.assertEqual(call["model"], "claude-opus-5-5")
         self.assertEqual(report["notes"],
-                         ["PR review config docs/agents/land.yml is not on the base branch; defaults used"])
+                         ["quality gate config docs/agents/land.yml is not on the base branch; defaults used"])
 
     def test_a_pointer_moved_on_the_pr_head_is_ignored(self):
         repo = self.repo(**{"AGENTS.md": POINTER, "docs/agents/land.yml": CONFIG})
@@ -122,13 +122,25 @@ class ConfigAtMergeBaseTest(ConfigCase):
 
                 self.assertEqual(self.call(repo)[0]["model"], "model-full")
 
+    def test_the_pointer_and_the_default_path_of_earlier_versions_still_work(self):
+        legacy = "## Agent skills\n\n### PR review\n\nSee `docs/agents/land.yml`.\n"
+        for name, files in {
+            "pointer": {"AGENTS.md": legacy, "docs/agents/land.yml": CONFIG},
+            "default path": {"docs/agents/pr-review.yml": CONFIG},
+        }.items():
+            with self.subTest(legacy=name):
+                repo = Repo(self.tmp / name.replace(" ", "-"), {"src/app.py": numbered(20), **files})
+                repo.commit(**{"src/app.py": numbered(21)})
+
+                self.assertEqual(self.call(repo)[0]["model"], "model-full")
+
     def test_without_a_pointer_the_default_path_is_read(self):
-        repo = self.repo(**{"docs/agents/pr-review.yml": "models:\n  review:\n    full: model-at-default-path\n"})
+        repo = self.repo(**{"docs/agents/quality-gate.yml": "models:\n  review:\n    full: model-at-default-path\n"})
 
         call, report = self.call(repo)
 
         self.assertEqual((call["model"], call["budgetUsd"]), ("model-at-default-path", 20))
-        self.assertEqual(report["config"], "docs/agents/pr-review.yml")
+        self.assertEqual(report["config"], "docs/agents/quality-gate.yml")
 
     def test_no_config_means_defaults(self):
         call, report = self.call(self.repo())
@@ -140,27 +152,32 @@ class ConfigAtMergeBaseTest(ConfigCase):
 class ConfigFormatTest(ConfigCase):
     def test_what_the_yaml_subset_does_not_cover_stops_the_round_with_the_line(self):
         rejected = {
-            "models:\n  review: [a, b]\n": "docs/agents/pr-review.yml line 2: only `key: value` mappings of scalars",
-            "models:\n  - review\n": "docs/agents/pr-review.yml line 2: only `key: value` mappings of scalars",
-            "path: |\n  workflow\n": "docs/agents/pr-review.yml line 1: only `key: value` mappings of scalars",
-            "budget:\n\tfullUsd: 5\n": "docs/agents/pr-review.yml line 2: tabs are not allowed in indentation",
-            "budget:\n    fullUsd: 5\n  deltaUsd: 3\n": "docs/agents/pr-review.yml line 3: indentation does not match",
-            "path: workflow\npath: skill\n": "docs/agents/pr-review.yml line 2: duplicate key `path`",
-            "budgets:\n  fullUsd: 5\n": "docs/agents/pr-review.yml: unknown key `budgets`",
-            "budget:\n  fullUsd: lots\n": "docs/agents/pr-review.yml: `budget.fullUsd` must be a number above 0",
-            "budget: 5\n": "docs/agents/pr-review.yml: `budget` must be a mapping",
-            "path: fast\n": "docs/agents/pr-review.yml: `path` must be workflow or skill",
-            "models:\n  judge: \"a\\\\b\"\n": "docs/agents/pr-review.yml line 2: only `key: value` mappings of scalars",
-            "models:\n  judge: 5\n": "docs/agents/pr-review.yml: `models.judge` must be a string",
-            "post:\n  language: ja\n": "docs/agents/pr-review.yml: `post.language` must be en: the bot's own text has no "
+            "models:\n  review: [a, b]\n": "docs/agents/quality-gate.yml line 2: only `key: value` mappings of scalars",
+            "models:\n  - review\n": "docs/agents/quality-gate.yml line 2: only `key: value` mappings of scalars",
+            "path: |\n  workflow\n": "docs/agents/quality-gate.yml line 1: only `key: value` mappings of scalars",
+            "budget:\n\tfullUsd: 5\n": "docs/agents/quality-gate.yml line 2: tabs are not allowed in indentation",
+            "budget:\n    fullUsd: 5\n  deltaUsd: 3\n": "docs/agents/quality-gate.yml line 3: indentation does not match",
+            "path: workflow\npath: skill\n": "docs/agents/quality-gate.yml line 2: duplicate key `path`",
+            "budgets:\n  fullUsd: 5\n": "docs/agents/quality-gate.yml: unknown key `budgets`",
+            "budget:\n  fullUsd: lots\n": "docs/agents/quality-gate.yml: `budget.fullUsd` must be a number above 0",
+            "budget: 5\n": "docs/agents/quality-gate.yml: `budget` must be a mapping",
+            "path: fast\n": "docs/agents/quality-gate.yml: `path` must be workflow or skill",
+            "models:\n  judge: \"a\\\\b\"\n": "docs/agents/quality-gate.yml line 2: only `key: value` mappings of scalars",
+            "models:\n  judge: 5\n": "docs/agents/quality-gate.yml: `models.judge` must be a string",
+            "post:\n  language: ja\n": "docs/agents/quality-gate.yml: `post.language` must be en: the bot's own text has no "
                                        "other language yet",
-            "post:\n  badgeUrl: http://example.com/b.svg\n": "docs/agents/pr-review.yml: `post.badgeUrl` must be an https URL",
-            "post:\n  iconUrl: https://example.com/i.png?a=(1)\n": "docs/agents/pr-review.yml: `post.iconUrl` must be an https URL",
-            "post:\n  iconUrl: 5\n": "docs/agents/pr-review.yml: `post.iconUrl` must be an https URL",
+            "post:\n  badgeUrl: http://example.com/b.svg\n": "docs/agents/quality-gate.yml: `post.badgeUrl` must be an https URL",
+            "post:\n  iconUrl: https://example.com/i.png?a=(1)\n": "docs/agents/quality-gate.yml: `post.iconUrl` must be an https URL",
+            "post:\n  iconUrl: 5\n": "docs/agents/quality-gate.yml: `post.iconUrl` must be an https URL",
+            "review:\n  stack: 5\n": "docs/agents/quality-gate.yml: `review.stack` must be plugin names separated by commas",
+            "review:\n  stack: daedalus-python, ../x\n": "docs/agents/quality-gate.yml: `review.stack` must be plugin names "
+                                                       "separated by commas",
+            "review:\n  stack: daedalus-core\n": "docs/agents/quality-gate.yml: `review.stack` names daedalus-core, "
+                                                 "which every round loads",
         }
         for number, (text, message) in enumerate(rejected.items()):
             with self.subTest(config=text):
-                repo = Repo(self.tmp / str(number), {"src/app.py": numbered(20), "docs/agents/pr-review.yml": text})
+                repo = Repo(self.tmp / str(number), {"src/app.py": numbered(20), "docs/agents/quality-gate.yml": text})
                 repo.commit(**{"src/app.py": numbered(21)})
 
                 done = self.run_round(repo, f"out-{number}").done
@@ -170,7 +187,7 @@ class ConfigFormatTest(ConfigCase):
 
     def test_quotes_comments_and_empty_values_are_read_as_yaml_reads_them(self):
         text = "# top\n\nmodels:\n  review:\n    full: 'model # one'   # a comment\n    delta: \"model-two\"\npost:\n  badgeUrl:\nforge:\n"
-        repo = self.repo(**{"docs/agents/pr-review.yml": text})
+        repo = self.repo(**{"docs/agents/quality-gate.yml": text})
 
         call, _ = self.call(repo)
 

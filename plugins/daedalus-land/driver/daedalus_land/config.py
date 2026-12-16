@@ -1,8 +1,10 @@
 """The daedalus-land config, read at the merge base with the target and never from the PR head.
 
 The repo's agent-skills section names the file, as it does for the review config of
-`daedalus-core:code-review`: a `### PR review` block in the root `AGENTS.md` or `CLAUDE.md`, in a file one
-of them imports with `@<path>`, or in a file under `.claude/rules/`. Without a pointer, DEFAULT_PATH is read.
+`daedalus-core:code-review`: a `### Quality gate` block in the root `AGENTS.md` or `CLAUDE.md`, in a file one
+of them imports with `@<path>`, or in a file under `.claude/rules/`. Without a pointer, the first of
+DEFAULT_PATHS that the base holds is read. `### PR review` and `docs/agents/pr-review.yml` are the names of
+versions before 0.5.0, and they still work.
 
 The file is YAML. The driver uses only the standard library, so it reads the subset the config needs:
 nested mappings of scalars. Anything else stops the round with the line that is not covered.
@@ -12,8 +14,8 @@ import re
 
 from .gitio import Stop, git, show
 
-DEFAULT_PATH = "docs/agents/pr-review.yml"
-POINTER = re.compile(r"^###[ \t]+PR review[ \t]*$(.*?)(?=^#{1,3}[ \t]|\Z)", re.M | re.S | re.I)
+DEFAULT_PATHS = ("docs/agents/quality-gate.yml", "docs/agents/pr-review.yml")
+POINTER = re.compile(r"^###[ \t]+(?:Quality gate|PR review)[ \t]*$(.*?)(?=^#{1,3}[ \t]|\Z)", re.M | re.S | re.I)
 POINTER_PATH = re.compile(r"`([^`\s]+\.ya?ml)`")
 IMPORT = re.compile(r"^@(\S+)[ \t]*$", re.M)
 DEFAULTS = {
@@ -23,6 +25,7 @@ DEFAULTS = {
     "forge": {},
     "post": {"language": "en", "badgeUrl": None, "iconUrl": None},
     "spec": {"repos": {}},
+    "review": {"stack": None},
 }
 KEY = re.compile(r"([A-Za-z_][\w-]*):(?:[ ]+(.*))?")
 # What goes into the state comment as it is: no character that ends a Markdown link or an HTML attribute.
@@ -34,6 +37,8 @@ SPEC_REPO_KEYS = {"url", "ref", "subdir", "refFrom"}
 # A ref becomes an argument of `git fetch`, so it may not start with a dash; `{1}` is a group of `refFrom`.
 REF = re.compile(r"[A-Za-z0-9{][A-Za-z0-9._/+{}-]*")
 PLACEHOLDER = re.compile(r"\{(\d+)\}")
+PLUGIN_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+ALWAYS_LOADED = ("daedalus-core", "daedalus-land")
 
 
 def scalar(text):
@@ -116,11 +121,24 @@ def merged(defaults, values, name, prefix=""):
             if value is not None and not (isinstance(value, str) and HTTPS_URL.fullmatch(value)):
                 raise Stop(f"{name}: `{label}` must be an https URL, with no space, quote, bracket, or backslash in it")
             out[key] = value
+        elif label == "review.stack":
+            out[key] = stack(value, name)
         elif value is not None and not isinstance(value, str):
             raise Stop(f"{name}: `{label}` must be a string")
         else:
             out[key] = value
     return out
+
+
+def stack(value, name):
+    """Return the plugin names of `review.stack`, a comma-separated list, checked."""
+    names = [part.strip() for part in value.split(",")] if isinstance(value, str) else [None]
+    if not all(isinstance(part, str) and PLUGIN_NAME.fullmatch(part) for part in names):
+        raise Stop(f"{name}: `review.stack` must be plugin names separated by commas")
+    for part in names:
+        if part in ALWAYS_LOADED:
+            raise Stop(f"{name}: `review.stack` names {part}, which every round loads")
+    return list(dict.fromkeys(names))
 
 
 def spec_repo(entry, name, label):
@@ -155,7 +173,7 @@ def spec_repo(entry, name, label):
 
 
 def find_path(repo, base):
-    """Return the config path that the agent-skills section names at `base`, or DEFAULT_PATH."""
+    """Return the config path that the agent-skills section names at `base`, or a default path."""
     names = git(repo, "ls-tree", "-r", "--name-only", base, "--", "AGENTS.md", "CLAUDE.md", ".claude/rules").split("\n")
     texts = [show(repo, base, name) or "" for name in names if name]
     texts += [show(repo, base, path) or "" for text in list(texts) for path in IMPORT.findall(text)]
@@ -164,7 +182,7 @@ def find_path(repo, base):
             named = POINTER_PATH.search(section)
             if named:
                 return named[1]
-    return DEFAULT_PATH
+    return next((path for path in DEFAULT_PATHS if show(repo, base, path) is not None), DEFAULT_PATHS[0])
 
 
 def load(repo, base, head):
@@ -172,7 +190,7 @@ def load(repo, base, head):
     path = find_path(repo, base)
     text, at_head = show(repo, base, path), show(repo, head, path)
     if text is None:
-        notes = [f"PR review config {path} is not on the base branch; defaults used"] if at_head is not None else []
+        notes = [f"quality gate config {path} is not on the base branch; defaults used"] if at_head is not None else []
         return copy.deepcopy(DEFAULTS), None, notes
-    notes = ["this PR changes the PR review config; the base version was used"] if at_head != text else []
+    notes = ["this PR changes the quality gate config; the base version was used"] if at_head != text else []
     return merged(DEFAULTS, parse(text, path), path), path, notes

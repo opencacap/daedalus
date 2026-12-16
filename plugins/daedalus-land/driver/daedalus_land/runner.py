@@ -262,6 +262,20 @@ def core_plugin_dir(named, land_dir):
     raise Stop("daedalus-core plugin not found: pass --core-plugin-dir or set DAEDALUS_LAND_CORE_PLUGIN_DIR")
 
 
+def stack_plugin_dirs(names, land_dir):
+    """Return the directory of each stack plugin in `names`: the sibling of this plugin in a checkout, or the
+    latest installed version in this plugin's marketplace. A name is never a path, so nothing outside the
+    marketplace loads."""
+    land_dir, found = Path(land_dir), []
+    for name in names:
+        candidates = [land_dir.parent / name, *sorted(land_dir.parent.parent.glob(f"{name}/*"), key=version_of, reverse=True)]
+        path = next((path for path in candidates if (path / ".claude-plugin/plugin.json").is_file()), None)
+        if path is None:
+            raise Stop(f"stack plugin {name} not found next to daedalus-land: install it from the same marketplace")
+        found.append(path.resolve())
+    return found
+
+
 def version_of(plugin_dir):
     try:
         manifest = json.loads((Path(plugin_dir) / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))

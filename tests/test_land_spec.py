@@ -13,7 +13,7 @@ if str(DRIVER.parent) not in sys.path:
     sys.path.insert(0, str(DRIVER.parent))
 from daedalus_land import rounds, runner, state as states  # noqa: E402
 
-POINTER = "## Agent skills\n\n### PR review\n\nSee `docs/agents/pr-review.yml`.\n"
+POINTER = "## Agent skills\n\n### Quality gate\n\nSee `docs/agents/quality-gate.yml`.\n"
 PR = {"title": "Show the screen's total", "body": "Implements SS0101 No.3: the total row."}
 
 
@@ -42,7 +42,7 @@ class SpecCase(unittest.TestCase):
 
     def code_repo(self, config, **head_files):
         repo = Repo(self.tmp / "repo", {"src/app.py": numbered(20), "AGENTS.md": POINTER,
-                                        "docs/agents/pr-review.yml": config})
+                                        "docs/agents/quality-gate.yml": config})
         repo.commit(**{"src/app.py": numbered(21), **head_files})
         return repo
 
@@ -155,13 +155,13 @@ class SpecConfigTest(unittest.TestCase):
         }
         for number, (text, message) in enumerate(rejected.items()):
             with self.subTest(config=text), tempfile.TemporaryDirectory() as tmp:
-                repo = Repo(Path(tmp) / "repo", {"src/app.py": numbered(20), "docs/agents/pr-review.yml": text})
+                repo = Repo(Path(tmp) / "repo", {"src/app.py": numbered(20), "docs/agents/quality-gate.yml": text})
                 repo.commit(**{"src/app.py": numbered(21)})
 
                 done = run_round(repo, Path(tmp) / "out", replay=[recorded(core_report())]).done
 
                 self.assertEqual(done.returncode, 2)
-                self.assertIn(f"land.py: docs/agents/pr-review.yml: {message}", done.stderr)
+                self.assertIn(f"land.py: docs/agents/quality-gate.yml: {message}", done.stderr)
 
 
 if __name__ == "__main__":

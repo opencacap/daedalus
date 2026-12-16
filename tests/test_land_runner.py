@@ -203,6 +203,29 @@ class ClaudeRunnerTest(unittest.TestCase):
             self.assertNotIn(plugin["dir"], (str(self.core), str(DRIVER.parents[1])))
             self.assertFalse(Path(plugin["dir"]).exists(), "the copies are removed when the round ends")
 
+    def stacked(self, stack):
+        """Make the round's repo one whose base config names `stack`."""
+        config = f"review:\n  stack: {stack}\n"
+        self.repo = Repo(self.tmp / "stacked", {"src/app.py": numbered(20), "docs/agents/quality-gate.yml": config})
+        self.repo.commit(**{"src/app.py": numbered(21)})
+
+    def test_the_stack_plugins_the_config_names_load_into_the_review(self):
+        self.stacked("daedalus-python, daedalus-fastapi")
+
+        result = self.run_round(stream(INIT, success(core_report())))
+
+        self.assertEqual(result.done.returncode, 0, result.done.stderr)
+        loaded = [plugin["manifest"]["name"] for plugin in self.argv()["plugins"]]
+        self.assertEqual(loaded, ["daedalus-core", "daedalus-land", "daedalus-python", "daedalus-fastapi"])
+
+    def test_a_stack_plugin_that_is_not_installed_stops_the_round(self):
+        self.stacked("daedalus-cobol")
+
+        done = self.run_round(stream(INIT, success(core_report()))).done
+
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("stack plugin daedalus-cobol not found next to daedalus-land", done.stderr)
+
     def test_a_judge_or_classifier_step_runs_with_no_tool_outside_the_checkout(self):
         sys.path.insert(0, str(DRIVER.parent))
         self.addCleanup(sys.path.remove, str(DRIVER.parent))

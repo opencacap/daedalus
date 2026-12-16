@@ -512,12 +512,12 @@ When the Workflow tool is refused or missing before any agent starts, the driver
 
 The config is optional. It is read at the merge base with the target, never from the PR head, so a PR cannot tune its own review. When the PR changes the config, the round report says that the base version was used.
 
-The repo's agent-skills section names the file, as it does for the review config of `daedalus-core:code-review`: a `### PR review` block in the root `AGENTS.md` or `CLAUDE.md`, in a file one of them imports with `@<path>`, or in a file under `.claude/rules/`. The first path in backticks that ends in `.yml` or `.yaml` is the config. Without a pointer, `docs/agents/pr-review.yml` is read.
+The repo's agent-skills section names the file, as it does for the review config of `daedalus-core:code-review`: a `### Quality gate` block in the root `AGENTS.md` or `CLAUDE.md`, in a file one of them imports with `@<path>`, or in a file under `.claude/rules/`. The first path in backticks that ends in `.yml` or `.yaml` is the config. Without a pointer, `docs/agents/quality-gate.yml` is read. The names before 0.5.0, `### PR review` and `docs/agents/pr-review.yml`, still work.
 
 ```markdown
-### PR review
+### Quality gate
 
-Config for `daedalus-land`. See `docs/agents/pr-review.yml`.
+Config for `daedalus-land`. See `docs/agents/quality-gate.yml`.
 ```
 
 ```yaml
@@ -546,11 +546,14 @@ post:
   iconUrl: null                # an https URL: a 20-pixel-high image before the badge
 spec:                          # see "The spec of a full round"
   repos: {}
+review:
+  stack: null                  # e.g. daedalus-python, daedalus-fastapi
 ```
 
 The values above are the defaults, except `forge`, which is empty. The driver reads a subset of YAML: nested `key: value` mappings of scalars (strings, numbers, `true`, `false`, `null`), and `#` comments. A list, a flow mapping, a multi-line string, a tab in the indentation, an unknown key, or a value of the wrong type stops the round with the file and the line.
 
 - `post.language` takes `en` only. The bot's own text is written in English, and any other value stops the round with `` `post.language` must be en: the bot's own text has no other language yet ``.
+- `review.stack` names the stack plugins whose rubrics the `stack` lens of the code review uses, separated by commas. The review session loads user settings only, so it does not see plugins that the project's settings enable. The driver finds each named plugin next to `daedalus-land`, in the checkout or in the same installed marketplace, and loads it as it loads `daedalus-core`. A name it cannot find stops the round: `stack plugin <name> not found next to daedalus-land`. A name is never a path.
 - `post.badgeUrl` and `post.iconUrl` must be `https` URLs with no space, quote, bracket, or backslash in them. Anything else stops the round. They are shown in the state comment as they are, so daedalus carries no project's name or image.
 
 One model reviews a round: the round's review model is the session model, and the finders and verifiers of the Workflow run on it too.
@@ -623,12 +626,12 @@ So the review job must hold no write credential for the forge and no secret it d
 
 **Defense in depth, inside the boundary:**
 
-- **Settings.** Every `claude` call loads user settings only (`--setting-sources user`) and no MCP configuration (`--strict-mcp-config`). The project and local settings of the checkout, their hooks, and its `.mcp.json` are not loaded. One consequence: a stack plugin that only the project's settings enable is not loaded either, so the `stack` lens of the code review is skipped unless the plugin is enabled in your user settings.
+- **Settings.** Every `claude` call loads user settings only (`--setting-sources user`) and no MCP configuration (`--strict-mcp-config`). The project and local settings of the checkout, their hooks, and its `.mcp.json` are not loaded. One consequence: a stack plugin that only the project's settings enable is not loaded either. Name it in `review.stack` to load it for the review.
 - **Tools.** The session has only the built-in tools a code review uses (`--tools`): Bash, Read, Glob, Grep, Agent, Skill, and Workflow on the Workflow path. It has no Write, Edit, web, or scheduling tool. On a real run with every tool at hand, the model scheduled a wakeup while it waited for the Workflow, which kept `claude -p` open after the report, with a second review due 20 minutes later. The review runs with `--permission-mode dontAsk`, which denies everything that would ask. Allowed: `Bash(git diff *)`, `Bash(git log *)`, `Bash(git show *)`, `Bash(git rev-parse *)`, and `Workflow` on the Workflow path. The other git commands the code review uses (`merge-base`, `status`, `ls-files`, `branch --show-current`) are in Claude Code's built-in read-only set. `git rev-parse` was added after the first real run: the read-only set refuses `git rev-parse --verify --quiet "<base>^{commit}"`. The sandbox does not approve commands by itself (`autoAllowBashIfSandboxed` is off).
 - **Deny rules.** Denied, whatever else is allowed: an option before the git subcommand (`Bash(git -*)`: `git -c diff.external=<program> diff` runs a program), `git config`, and on `git diff`, `git log`, and `git show` the options `--output`, `--no-index`, `--ext-diff`, and `--textconv`, with the abbreviations git accepts. Claude Code 2.1.326 also matched these rules on a quoted spelling (`--o"u"tput`), and it did not match the allow rules on a compound command, a pipe, a redirection, or a command substitution. These rules are patterns, not a boundary: the sandbox is what holds if one is bypassed. There is no rule against quotes or backslashes, because the code review's own git commands use quotes.
 - **Git environment.** In the session, git reads no user or system config (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`), no global attributes or ignore file, and `GIT_EXTERNAL_DIFF` is unset, so `--ext-diff` and `--textconv` have no program to run. One consequence: a `safe.directory` entry in your global config does not apply, so the checkout must belong to the user who runs the round.
 - **Your own allow rules still apply.** User settings are loaded so that your login and your plugins work. An allow rule there, such as `Bash(git *)`, adds to the list above for the review session. The deny rules and the sandbox still apply to what it allows.
-- **Plugins.** Claude Code does not load a plugin whose dependencies are not installed. The review therefore runs from temporary copies of `daedalus-core` and `daedalus-land` without their `dependencies`; the driver supplies both plugin directories explicitly. The copies are removed when the round ends.
+- **Plugins.** Claude Code does not load a plugin whose dependencies are not installed. The review therefore runs from temporary copies of `daedalus-core`, `daedalus-land`, and the plugins of `review.stack` without their `dependencies`; the driver supplies each plugin directory explicitly. The copies are removed when the round ends.
 - **Markers.** Text from a model or a runner (titles, claims, reasons, notes) has its HTML comments neutralized before it goes into a comment body, so it can never pass for a `daedalus-land` marker. The state marker counts only as the last content of the state comment, and a comment with more than one state marker is unreadable state.
 - The driver never passes `--bare`, which would ignore an OAuth login, and never `--fallback-model`.
 
@@ -643,7 +646,7 @@ These are defaults the spec left open. They may change with evidence.
 | Timeout of one model call | 3,600 seconds. |
 | Longest reason or note | 300 characters. |
 | What the sandbox hides from shell commands | The home directory, except the checkout, its git directory, the dry-run directory, and the plugin copies. |
-| Config pointer and default path | `### PR review`, `docs/agents/pr-review.yml`. |
+| Config pointer and default path | `### Quality gate`, `docs/agents/quality-gate.yml`. |
 | Config format | The YAML subset above, read by the driver itself. |
 | A config that git does not track | Not read. Only the merge base counts. |
 | A round that ends over budget with a report | Incomplete. The report is not used. |

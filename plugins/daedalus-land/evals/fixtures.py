@@ -343,7 +343,7 @@ def build(name, repo, model, judge, path):
     Path(repo).mkdir(parents=True)
     git(repo, "init", "-q", "-b", "main")
     config = CONFIG.format(model=model, judge=judge, path=path)
-    commit(repo, {**BASE, "docs/agents/pr-review.yml": config, **fixture["main"]}, "Initial commit")
+    commit(repo, {**BASE, "docs/agents/quality-gate.yml": config, **fixture["main"]}, "Initial commit")
     git(repo, "switch", "-q", "-c", "pr")
     rounds, head, plan = [], None, {"repo": str(repo), "target": "main"}
     for number, entry in enumerate(fixture["rounds"], 1):

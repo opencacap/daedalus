@@ -229,7 +229,8 @@ def main(argv=None):
                 run = runner.replay_runner(args.replay)
             else:
                 core = runner.core_plugin_dir(args.core_plugin_dir, LAND_DIR)
-                run = runner.claude_runner(repo, [core, LAND_DIR], [out, spec_dir],
+                stack = runner.stack_plugin_dirs((settings_at(repo, target, "review") or {}).get("stack") or (), LAND_DIR)
+                run = runner.claude_runner(repo, [core, LAND_DIR, *stack], [out, spec_dir],
                                            os.environ.get("DAEDALUS_LAND_CLAUDE", "claude"),
                                            args.step_timeout or runner.TIMEOUT_SECONDS)
             if adapter and not args.dry_run and before["gate"]["head"] != start["pr"]["head"]:

@@ -60,7 +60,7 @@ class ForgeCase(RoundCase):
 
     def fixture(self, name, config):
         """A repo whose base branch holds `config`, with the remote refs a clone of the PR's repo has."""
-        repo = Repo(self.tmp / name, {"src/app.py": numbered(20), "docs/agents/pr-review.yml": yaml(config) + "\n"})
+        repo = Repo(self.tmp / name, {"src/app.py": numbered(20), "docs/agents/quality-gate.yml": yaml(config) + "\n"})
         repo.git("update-ref", "refs/remotes/origin/main", "main")
         repo.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         return repo
