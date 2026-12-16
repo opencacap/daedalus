@@ -14,12 +14,12 @@ def listed(findings):
 
 
 def ruled(findings, rulings):
-    """Return the summary's part on rulings: who cleared each C or H finding, and why. The latest ruling counts."""
+    """Return the summary's parts on rulings: who cleared each C or H finding, and why. The latest ruling counts."""
     latest = {ruling["findingId"]: ruling for ruling in rulings}
-    return "".join(
-        f"; {f['id']} ({f['severity']}) {RULED[f['state']]} by {latest[f['id']]['user']}: {latest[f['id']]['reason']}"
+    return [
+        f"{f['id']} ({f['severity']}) {RULED[f['state']]} by {latest[f['id']]['user']}: {latest[f['id']]['reason']}"
         for f in findings
-        if f["severity"] in BLOCKING_SEVERITIES and f["state"] in RULED and latest.get(f["id"], {}).get("kind") == f["state"])
+        if f["severity"] in BLOCKING_SEVERITIES and f["state"] in RULED and latest.get(f["id"], {}).get("kind") == f["state"]]
 
 
 def decide(findings, reasons, head, rulings=(), hints=None):
@@ -42,15 +42,17 @@ def decide(findings, reasons, head, rulings=(), hints=None):
         state, summary = "pass", f"pass: 0 blocking, {len(still_open)} non-blocking open"
         if still_open:
             summary += f" ({listed(still_open)})"
-    summary += ruled(findings, rulings)
+    # The parts after the verdict, which the state comment shows under it.
+    details = ruled(findings, rulings)
     if blocking and hints.get("rulings"):
-        summary += f"; {hints['rulings']}"
+        details.append(hints["rulings"])
     if any(reason.startswith(BUDGET_REASON) for reason in reasons):
-        summary += "; raise the budget for one run with `--budget`" + (f", or with {hints['budget']}" if hints.get("budget") else "")
+        details.append("raise the budget for one run with `--budget`" + (f", or with {hints['budget']}" if hints.get("budget") else ""))
     return {
         "state": state,
         "head": head,
-        "summary": summary,
+        "summary": summary + "".join(f"; {detail}" for detail in details),
         "blocking": [f["id"] for f in blocking],
         "reasons": list(reasons),
+        "details": details,
     }

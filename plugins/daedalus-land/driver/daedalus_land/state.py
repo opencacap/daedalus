@@ -1,4 +1,4 @@
-"""The PR review state: its shape, and how it travels inside the state comment.
+"""The quality gate state: its shape, and how it travels inside the state comment.
 
 The state lives in one hidden marker of the bot's state comment, as gzipped, base64 JSON. This module
 owns the shape and the encoding. Reading and writing the comment on a forge belongs to the forge adapters.
@@ -136,41 +136,101 @@ def money(usd):
     return f"${usd:.2f}"
 
 
-def round_line(record, findings):
-    """One line for a round: what it reviewed, what it posted, what it left outside, and its cost."""
-    severity = {f["id"]: f["severity"] for f in findings}
+TITLE = "AI Quality Gate"
+# The verdict of each gate state, and the GitHub and GitLab alert that sets it apart.
+VERDICTS = {"pass": ("Passed", "TIP"), "blocked": ("Blocked", "CAUTION"), "incomplete": ("Incomplete", "WARNING")}
+SEVERITY_NAMES = {"C": "**Critical**", "H": "**High**", "M": "Medium", "L": "Low"}
+SPEC_NOTE = "spec: "  # how the round's note on its spec starts
+TITLE_CHARS = 120
+
+
+def plural(count, noun):
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def reviewed_since(rounds, index):
+    """Return the round before `rounds[index]` that reviewed code and finished, or None."""
+    return next((record for record in reversed(rounds[:index])
+                 if record["complete"] and record["kind"] != "skipped"), None)
+
+
+def scope(rounds, index):
+    """What the round at `index` reviewed, in words, with its range of commits."""
+    record = rounds[index]
     head = record["head"][:7]
     if record["kind"] == "skipped":
-        return f"Round {record['n']} (skipped at {head}): no new changes."
-    line = f"Round {record['n']} ({record['kind']} round at {head}): "
-    if record["complete"]:
-        posted = record["posted"]
-        line += f"{len(posted)} new finding{'' if len(posted) == 1 else 's'}"
-        line += f" ({', '.join(f'{i} {severity[i]}' for i in posted)})." if posted else "."
-    else:
-        line += "incomplete."
-    outside = record["outside"]
-    count = outside["known"] + outside["new"]
-    if count:
-        line += f" {count} outside this round: {outside['known']} known ({outside['held']} held),"
-        line += f" {outside['new']} new, not posted."
-    return f"{line} Cost: {money(record['cost'])} (estimate)."
+        return "skipped", f"found no new changes at `{head}`"
+    since = reviewed_since(rounds, index)
+    if record["kind"] == "delta" and since:
+        return f"changes since round {since['n']}", f"the changes since round {since['n']} (`{since['head'][:7]}..{head}`)"
+    if record["kind"] == "delta":
+        return "changes since the last reviewed head", f"the changes since the last reviewed head, up to `{head}`"
+    return "whole PR", f"the whole PR at `{head}`"
+
+
+def result(record):
+    """A round's result in the round history."""
+    if record["kind"] == "skipped":
+        return "no new changes"
+    if not record["complete"]:
+        return "did not finish"
+    posted = record["posted"]
+    text = plural(len(posted), "new issue") + (f" ({', '.join(posted)})" if posted else "")
+    outside = record["outside"]["known"] + record["outside"]["new"]
+    return text + (f"; {outside} outside this round, not posted" if outside else "")
+
+
+def title_of(finding):
+    """A finding's title for the issue table: the one the review gave, or the start of its claim."""
+    text = one_line(finding.get("title") or re.split(r"(?<=[.!?])\s", one_line(finding["claim"]), maxsplit=1)[0])
+    text = text if len(text) <= TITLE_CHARS else text[:TITLE_CHARS - 1] + "…"
+    return text.replace("|", "\\|")
+
+
+def headline(gate, still_open):
+    head, blocking = gate["head"][:7], len(gate["blocking"])
+    if blocking:
+        return f"**{plural(blocking, 'blocking issue')}**, {len(still_open)} open in all."
+    if gate["state"] == "incomplete":
+        return f"**The review did not finish**, so `{head}` has no verdict."
+    if still_open:
+        return f"**No blocking issues**, {plural(len(still_open), 'open issue')}."
+    return f"**No open issues** on `{head}`."
 
 
 def comment_body(state, gate, notes=(), post=None):
-    """Return the state comment: the gate summary, the latest round, the round history, and the marker.
+    """Return the state comment: the verdict, what the round reviewed, the open issues, the round history, and
+    the marker.
 
     `post` is the `post` section of the config. Its icon and its badge go on a line of their own above the
-    summary, so that nothing else in the comment is read as part of a URL.
+    verdict, so that nothing else in the comment is read as part of a URL.
     """
     rounds, post = state["rounds"], post or {}
     images = [f'<img src="{post["iconUrl"]}" alt="" height="20">'] if post.get("iconUrl") else []
     images += [f"![]({post['badgeUrl']})"] if post.get("badgeUrl") else []
-    lines = ([" ".join(images), ""] if images else []) + [f"## PR review: {gate['summary']}", ""]
-    lines += [round_line(rounds[-1], state["findings"]), ""]
-    lines += [f"- {note}" for note in notes] + ([""] if notes else [])
+    verdict, alert = VERDICTS[gate["state"]]
+    still_open = sorted((f for f in state["findings"] if f["state"] in OPEN_STATES),
+                        key=lambda f: (SEVERITIES.index(f["severity"]), int(f["id"][1:])))
+    unfinished = "This round did not finish: " if gate["blocking"] else ""
+    lines = ([" ".join(images), ""] if images else []) + [f"## {TITLE}: {verdict}", ""]
+    lines += [f"> [!{alert}]", f"> {headline(gate, still_open)}"]
+    lines += [f"> - {unfinished}{reason}" for reason in gate["reasons"]]
+    lines += [f"> - {detail}" for detail in gate.get("details", [])]
+    spec = [note[len(SPEC_NOTE):] for note in notes if note.startswith(SPEC_NOTE)]
+    did = "reviewed" if rounds[-1]["complete"] else "tried to review"
+    words = scope(rounds, len(rounds) - 1)[1]
+    overview = f"Round {rounds[-1]['n']} {words}." if rounds[-1]["kind"] == "skipped" else f"Round {rounds[-1]['n']} {did} {words}"
+    overview += f" against {spec[0]}." if spec and not overview.endswith(".") else ("" if overview.endswith(".") else ".")
+    lines += ["", overview, ""]
+    others = [note for note in notes if not note.startswith(SPEC_NOTE)]
+    lines += [f"- {note}" for note in others] + ([""] if others else [])
+    if still_open:
+        lines += ["| Issue | Severity | What is wrong |", "|---|---|---|"]
+        lines += [f"| {f['id']} | {SEVERITY_NAMES[f['severity']]} | {title_of(f)} |" for f in still_open] + [""]
     lines += ["<details><summary>Round history</summary>", ""]
-    lines += [f"- Rounds 1 to {rounds[0]['n'] - 1} are no longer kept."] if rounds[0]["n"] > 1 else []
-    lines += [f"- {round_line(record, state['findings'])}" for record in rounds]
+    lines += [f"Rounds 1 to {rounds[0]['n'] - 1} are no longer kept.", ""] if rounds[0]["n"] > 1 else []
+    lines += ["| Round | Review | Head | Result | Cost |", "|---|---|---|---|---|"]
+    lines += [f"| {record['n']} | {scope(rounds, index)[0]} | `{record['head'][:7]}` | {result(record)} | "
+              f"{money(record['cost'])} |" for index, record in enumerate(rounds)]
     lines += ["", "</details>", ""]
     return neutral("\n".join(lines)) + "\n" + encode(state) + "\n"

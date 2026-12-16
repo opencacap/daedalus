@@ -264,7 +264,7 @@ class DeltaRoundTest(DeltaCase):
         self.assertEqual(result.state["rounds"][-1]["outside"], {"known": 0, "held": 0, "new": 1})
         self.assertEqual(result.gate["state"], "pass")
         self.assertEqual(result.state["lastReviewedSha"], head)
-        self.assertIn("1 outside this round: 0 known (0 held), 1 new, not posted.", result.text("state-comment.md"))
+        self.assertIn("1 new issue (F2); 1 outside this round, not posted", result.text("state-comment.md"))
 
     def test_full_on_request_reviews_the_whole_pr_again(self):
         result = self.later("--full", "--spec", "docs/spec.md", replay=[recorded(core_report())])

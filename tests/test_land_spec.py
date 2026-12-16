@@ -79,6 +79,8 @@ class SpecSnapshotTest(SpecCase):
         self.assertIn("docs/docs/screen.md", seen["files"])
         self.assertNotIn("docs/other/skip.md", seen["files"], "only the configured subdirectory is copied")
         self.assertIn(f"spec: the PR description, docs at main ({sha[:7]})", result["report"]["notes"])
+        self.assertIn(f"Round 1 reviewed the whole PR at `{result['state']['rounds'][-1]['head'][:7]}` against the PR "
+                      f"description, docs at main ({sha[:7]}).", result["comment"])
 
     def test_ref_from_takes_the_ref_from_a_file_of_the_pr_head(self):
         tagged = self.docs.commit(**{"docs/screen.md": "Version 72 of the screen.\n"})

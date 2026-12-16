@@ -197,7 +197,8 @@ class EditorTest(GitHubCase):
     def directory(self, revision):
         """A dry-run directory of a round with no finding, as the driver writes it."""
         head = self.fake.head
-        gate = {"state": "pass", "head": head, "summary": "pass: 0 blocking, 0 non-blocking open", "blocking": [], "reasons": []}
+        gate = {"state": "pass", "head": head, "summary": "pass: 0 blocking, 0 non-blocking open", "blocking": [], "reasons": [],
+                "details": []}
         rounds = [{"n": n, "head": head, "kind": "full", "complete": True, "posted": [],
                    "outside": {"known": 0, "held": 0, "new": 0}, "cost": 0.0, "models": {}} for n in range(1, revision + 1)]
         state = {"version": 1, "revision": revision, "lastReviewedSha": head, "nextFindingNumber": 1,

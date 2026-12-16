@@ -49,6 +49,7 @@ def record(reported, number, round_number):
         "state": "open",
         "code": reported.get("code") or "",
         "claim": reported.get("claim") or reported.get("title") or "",
+        "title": states.brief(reported.get("title") or ""),
         "threadId": None,
         "commentId": None,
         "firstSeen": round_number,

@@ -201,8 +201,8 @@ class PublishSuite:
         posted, = state["findings"]
         self.assertTrue(posted["commentId"] and posted["threadId"])
         self.assertEqual({**posted, "commentId": None, "threadId": None}, first.state["findings"][0])
-        self.assertTrue(self.fake.state_body.startswith("## PR review: blocked: 1 blocking ("))
-        self.assertRegex(self.fake.state_body, r"\(\[F1\]\(https://\S+\) H\)")  # the id links to its thread
+        self.assertTrue(self.fake.state_body.startswith("## AI Quality Gate: Blocked\n\n> [!CAUTION]\n> **1 blocking issue**"))
+        self.assertRegex(self.fake.state_body, r"\| \[F1\]\(https://\S+\) \| \*\*High\*\* \|")  # the id links to its thread
 
     def test_a_range_inside_one_hunk_is_posted_on_its_lines(self):
         self.first_round(finding(line="21-22"))
@@ -443,7 +443,8 @@ class PublishSuite:
 
         self.round("r2", "--full", replay=[recorded(cost=20.5, error="budget")])
 
-        self.assertIn("## PR review: incomplete: budget exceeded ($20.50 of $20.00); raise the budget for one run with "
+        self.assertIn("## AI Quality Gate: Incomplete\n\n> [!WARNING]\n> **The review did not finish**", self.fake.state_body)
+        self.assertIn("> - budget exceeded ($20.50 of $20.00)\n> - raise the budget for one run with "
                       f"`--budget`{self.fake.BUDGET_HINT}\n", self.fake.state_body)
         self.assertEqual(self.fake.statuses[-1][1], "failing")
 
@@ -457,8 +458,9 @@ class PublishSuite:
         done = self.land(replay=[recorded(core_report(finding(line="22")))])
 
         self.assertEqual(done.returncode, 0, done.stderr)
-        # The id in the summary links to its thread, and the same letters in the badge's URL stay as they are.
-        self.assertTrue(self.fake.state_body.startswith(header + "## PR review: blocked: 1 blocking ([F1]("), self.fake.state_body[:300])
+        # The id in the issue table links to its thread, and the same letters in the badge's URL stay as they are.
+        self.assertTrue(self.fake.state_body.startswith(header + "## AI Quality Gate: Blocked\n"), self.fake.state_body[:300])
+        self.assertIn("| [F1](", self.fake.state_body)
 
     def test_a_round_sizes_its_state_for_the_forges_comment_limit(self):
         limit = self.adapter().comment_limit

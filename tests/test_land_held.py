@@ -48,7 +48,7 @@ class HeldFindingTest(HeldCase):
         held, = result.state["held"]
         self.assertEqual((held["key"], held["line"], held["severity"], held["firstRound"]), ("h1.1", "4", "H", 1))
         self.assertEqual(result.state["rounds"][-1]["outside"], {"known": 1, "held": 1, "new": 0})
-        self.assertIn("1 outside this round: 1 known (1 held), 0 new, not posted.", result.text("state-comment.md"))
+        self.assertIn("0 new issues; 1 outside this round, not posted", result.text("state-comment.md"))
         self.assertEqual(result.gate["state"], "pass")
 
     def test_the_judge_can_match_a_held_finding(self):
@@ -182,7 +182,7 @@ class StateBudgetTest(HeldCase):
         kept = [record["n"] for record in result["state"]["rounds"]]
         self.assertEqual((kept[-1], kept), (41, list(range(kept[0], 42))))  # the numbering goes on from the newest
         self.assertTrue(1 < kept[0] < 41, kept)
-        self.assertIn(f"- Rounds 1 to {kept[0] - 1} are no longer kept.", result["comment"])
+        self.assertIn(f"Rounds 1 to {kept[0] - 1} are no longer kept.", result["comment"])
         self.assertEqual(result["state"]["rulings"], self.state["rulings"])  # rulings are never dropped
 
     def test_a_state_over_budget_with_no_held_finding_left_makes_the_round_incomplete(self):
