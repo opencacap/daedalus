@@ -7,7 +7,7 @@ a dry-run directory in the write order:
     1. validate the directory          (it comes from the job that ran the model, so it is not trusted)
     2. read the state again            (compare-and-swap: a changed revision posts nothing)
     3. post the block, edit the first line of each finding that closed or reopened, and post the thread replies
-    4. write the state comment
+    4. write the state comment, then archive the previous summary if the state moved
     5. set the status check
 
 Both use only the forge adapter interface, so they are the same for every forge.
@@ -68,7 +68,7 @@ def adopted(comment, number, round_number, repo):
 
 
 def read(adapter, repo=None, identity=None):
-    """Return what a round starts from: {"identity", "pr", "state", "comment", "reasons", "notes"}.
+    """Return the PR, identity, state, comment id, reasons, notes and readable summaries for publishing.
 
     `comment` is the id of the state comment, or None. `reasons` says why the round must be incomplete.
     State and markers are read only from comments by `identity`, which is the credential's own unless the
@@ -128,7 +128,10 @@ def read(adapter, repo=None, identity=None):
     state["nextFindingNumber"] = max([state["nextFindingNumber"], *(number + 1 for number in marked)])
     if adoptions:
         notes.append(f"adopted {', '.join(adoptions)} from the bot's comments, which the state did not record")
+    previous = next((note for old, note in readable if old["revision"] == state["revision"] - 1
+                     and old.get("identity") == identity), None)
     return {"identity": identity, "pr": pr, "state": state, "comment": holder and holder["id"],
+            "summary": holder if readable else None, "previous": previous,
             "reasons": reasons, "notes": notes}
 
 
@@ -246,6 +249,33 @@ def state_comment(adapter, state, decided, notes, post=None):
     return linked if len(linked) <= adapter.comment_limit else plain
 
 
+def archived_summary(body, outcomes, head, commit_url, limit):
+    """Keep the posted text and thread links, but retire the marker and annotate the old issue rows."""
+    visible = body.rsplit(STATE_MARKER, 1)[0]
+    intro, table, rest = visible.partition(states.ISSUE_TABLE + "\n")
+    if not table:
+        return visible
+    rows, gap, history = rest.partition("\n\n")
+    header, separator = table.splitlines()
+    for commit in (f"[{head[:7]}]({commit_url}{head})", f"`{head[:7]}`"):
+        lines = [intro + header + " Verified fixed at |", separator + "---|"]
+        for row in rows.splitlines():
+            issue = re.match(r"\| \[?(F\d+)\b", row)
+            fixed = issue and outcomes.get(issue[1]) == "fixed"
+            lines.append(f"{row} {commit if fixed else '—'} |")
+        archive = "\n".join(lines) + gap + history
+        if len(archive) <= limit:
+            return archive
+    return visible
+
+
+def archive_summary(adapter, summary, successor):
+    head = successor["gate"]["head"]
+    outcomes = {f["id"]: f["state"] for f in successor["findings"]}
+    body = archived_summary(summary["body"], outcomes, head, adapter.commit_url, adapter.comment_limit)
+    adapter.edit_comment(summary["id"], body)
+
+
 def close_comments(adapter, identity, before, state, head):
     """Edit the first line of the comment of each finding that this round closed, ruled on, or reopened.
 
@@ -313,6 +343,10 @@ def publish(adapter, directory, post=None):
 
     comment = current["comment"]
     try:
+        # An interrupted handoff leaves two markers. Repair it using the head that actually verified the fixes.
+        previous = current["previous"]
+        if previous and adapter.last_editor(previous["id"]) in (None, current["identity"]):
+            archive_summary(adapter, previous, before)
         posted = adapter.post_block(head, block) if block else {}
         for finding in state["findings"]:
             finding.update(posted.get(finding["id"], {}))
@@ -323,7 +357,12 @@ def publish(adapter, directory, post=None):
             if threads.get(reply["findingId"]):
                 adapter.reply(threads[reply["findingId"]], reply["body"])
         body = state_comment(adapter, state, decided, notes, post)
-        if comment:
+        last = state["rounds"][-1]
+        if current["summary"] and last["complete"] and last["kind"] != "skipped":
+            # Never retire the only copy of the state before its successor exists.
+            comment = adapter.post_note(body)["id"]
+            archive_summary(adapter, current["summary"], state)
+        elif comment:
             adapter.edit_comment(comment, body)
         else:
             comment = adapter.post_note(body)["id"]

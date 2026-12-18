@@ -13,7 +13,7 @@ from unittest import mock
 
 from land_fixtures import core_report, finding, numbered, rechecked, recorded
 from land_forge_fakes import FakeGitLab
-from test_land_forge import ADDED, ForgeCase, later
+from test_land_forge import ADDED, ForgeCase
 
 from daedalus_land import forge, publish
 from daedalus_land.gitio import Stop
@@ -247,8 +247,7 @@ class RepliesTest(GitLabCase):
 class EditorTest(GitLabCase):
     def test_the_bots_own_edit_is_not_an_edit_by_someone_else(self):
         self.first_round(finding(line="22", severity="M"))
-        self.push(**{"src/app.py": numbered(20) + ADDED + "print(add(1, 2))\n"})
-        self.round("r2", replay=later("F1"))  # the second write is an edit, by the bot
+        self.round("r2")  # a skipped round edits the state note in place
 
         start = publish.read(self.adapter())
 

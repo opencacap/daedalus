@@ -138,7 +138,8 @@ class RulingsSuite:
         second = self.round("r2", replay=[classified(("dispute", "")), recorded(core_report(recheck=[refuted]))])
 
         self.assertEqual((second.report["kind"], second.report["reason"]), ("delta", "a new dispute"))
-        self.assertEqual(self.writes(), ["reply", "state", "status"])
+        self.assertEqual(self.writes(), ["reply", "state", "note", "status"])
+        self.assertIn("| [F1]", self.fake.state_body)
         self.assertEqual(self.fake.replies_in("F1")[-1], (self.fake.bot, (
             "Rechecked F1 after the reply by bob: withdrawal proposed. It stays open until someone with write access "
             "dismisses it here, with a reason. src/app.py:22 — no caller passes another b.")))

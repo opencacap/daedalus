@@ -99,6 +99,7 @@ class GitHub:
         self.pull = f"{self.repo}/pulls/{number}"
         self.issue = f"{self.repo}/issues/{number}"
         self.page = f"{web}/{owner}/{repo}/pull/{number}"
+        self.commit_url = f"{web}/{owner}/{repo}/commit/"
         # A GitHub App signs for a short-lived installation token; a plain token is used as it is.
         self.app_id, self.key, self.token, self.expires = app_id, app_id and secret, None if app_id else secret, 0
         self.login, self.permissions = None, {}

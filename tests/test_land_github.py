@@ -199,7 +199,7 @@ class EditorTest(GitHubCase):
         head = self.fake.head
         gate = {"state": "pass", "head": head, "summary": "pass: 0 blocking, 0 non-blocking open", "blocking": [], "reasons": [],
                 "details": []}
-        rounds = [{"n": n, "head": head, "kind": "full", "complete": True, "posted": [],
+        rounds = [{"n": n, "head": head, "kind": "full" if n == 1 else "skipped", "complete": True, "posted": [],
                    "outside": {"known": 0, "held": 0, "new": 0}, "cost": 0.0, "models": {}} for n in range(1, revision + 1)]
         state = {"version": 1, "revision": revision, "lastReviewedSha": head, "nextFindingNumber": 1,
                  "identity": self.fake.bot, "gate": {"state": "pass", "head": head}, "rounds": rounds, "findings": [],

@@ -53,7 +53,7 @@ A finding that keeps the gate from passing: it is posted, still open, at severit
 _Avoid_: blocker, must-fix
 
 **State comment**:
-The one comment that the bot owns on a pull request. It shows the gate and the latest review round, and it carries everything a PR review remembers between rounds.
+The bot's comment with the current state marker. It shows the gate and the latest review round, and it carries everything a PR review remembers between rounds. Earlier round summaries keep their visible results but no state marker.
 _Avoid_: summary comment, status comment, sticky comment
 
 **Spec snapshot**:

@@ -170,6 +170,31 @@ class DryRunSuite:
         self.assertNotIn(self.fake.token, done.stderr + done.stdout)
 
 
+class SummaryTest(unittest.TestCase):
+    def test_a_large_archive_keeps_the_short_sha_when_links_do_not_fit(self):
+        body = "| Issue | Severity | What is wrong |\n|---|---|---|\n| F1 | Low | A |\n\nHistory"
+        head = "abcdef0123456789"
+
+        archive = publish.archived_summary(body, {"F1": "fixed"}, head, "https://example.org/commit/", 120)
+
+        self.assertIn("| A | `abcdef0` |", archive)
+        self.assertLessEqual(len(archive), 120)
+
+    def test_only_verified_fixes_get_a_commit_in_the_previous_table(self):
+        body = ("Round 1 reviewed the whole PR.\n\n| Issue | Severity | What is wrong |\n|---|---|---|\n"
+                "| F1 | Low | A \\| B |\n| [F2](https://example.org) | Low | See F1 |\n"
+                "| F3 | Low | Other |\n\nHistory\n<!-- daedalus-land:state v1 ... -->")
+
+        archive = publish.archived_summary(body, {"F1": "fixed", "F2": "open", "F3": "accept"},
+                                           "abcdef0", "https://example.org/commit/", 1000)
+
+        self.assertIn("| Verified fixed at |\n|---|---|---|---|\n", archive)
+        self.assertIn("| F1 | Low | A \\| B | [abcdef0](https://example.org/commit/abcdef0) |", archive)
+        self.assertIn("| [F2](https://example.org) | Low | See F1 | — |", archive)
+        self.assertIn("| F3 | Low | Other | — |", archive)
+        self.assertTrue(archive.endswith("History\n"))
+
+
 class PublishSuite:
     """The publish seam: a dry-run directory goes in, and the fake forge shows what was sent."""
 
@@ -229,19 +254,42 @@ class PublishSuite:
         self.assertEqual(self.fake.writes, ["state", "status"])
         self.assertEqual(self.fake.statuses[-1][1:], ("passing", "pass: 0 blocking, 0 non-blocking open"))
 
-    def test_a_later_round_edits_the_same_state_comment(self):
-        self.first_round(finding(line="22", severity="M"))
+    def test_a_later_round_posts_a_new_summary_with_open_and_new_issues(self):
+        first = self.first_round(finding(line="22", severity="M"))
         first_body = self.fake.state_body
+        previous = self.fake.state_note
         self.next_push()
 
         second = self.round("r2", replay=later("F1"))
 
         self.assertEqual(second.report["kind"], "delta")  # the state came from the PR
-        self.assertEqual(self.fake.writes[3:], ["block", "state", "status"])
+        self.assertNotEqual(first.outcome["comment"], second.outcome["comment"])
+        self.assertEqual(self.fake.writes[3:], ["block", "state", "note", "status"])
+        self.assertIn("Round 1 reviewed", previous["body"])
+        self.assertIn("| [F1]", self.fake.state_body)
+        self.assertIn("| [F2]", self.fake.state_body)
         self.assertEqual(sum("daedalus-land:state" in note["body"] for note in self.fake.notes), 1)
         self.assertNotEqual(self.fake.state_body, first_body)
         self.assertEqual((self.fake.state["revision"], [f["id"] for f in self.fake.state["findings"]]), (2, ["F1", "F2"]))
         self.assertEqual(len(self.fake.blocks), 2)
+
+    def test_a_skip_repairs_an_interrupted_archive_without_reposting_the_summary(self):
+        self.first_round()
+        previous = self.fake.state_note
+        head = self.push(**{"src/app.py": numbered(20) + ADDED.replace("a - b", "a + b")})
+        self.review("r2", replay=[recorded(core_report(recheck=[rechecked("F1", "fixed")]))])
+        self.fake.fail("note")
+        with self.assertRaises(forge.ForgeError):
+            self.publish("r2")
+        latest = self.fake.state_note
+
+        third = self.round("r3")
+
+        self.assertEqual(third.report["kind"], "skipped")
+        self.assertEqual(self.fake.state_note["id"], latest["id"])
+        self.assertNotIn("daedalus-land:state", previous["body"])
+        self.assertIn(f"/commit/{head})", previous["body"])
+        self.assertEqual(self.fake.state["revision"], 3)
 
     def test_a_state_that_changed_during_the_round_posts_nothing(self):
         self.first_round()
@@ -355,6 +403,7 @@ class PublishSuite:
 
     def test_a_finding_that_closes_gets_its_first_line_edited(self):
         self.first_round(finding(line="22", title="add subtracts"))
+        previous = self.fake.state_note
         head = self.push(**{"src/app.py": numbered(20) + "def add(a, b):\n    return a + b\n"})
         fixed = rechecked("F1", "fixed", code="return a + b", citation="src/app.py:22 — the operands are added.")
 
@@ -363,7 +412,11 @@ class PublishSuite:
         first, _, rest = self.fake.finding_body("F1").partition("\n")
         self.assertEqual(first, f"**F1 (H)** — fixed at {head[:7]}")
         self.assertIn("<!-- daedalus-land:F1 -->\n\nThe operands are swapped.", rest)
-        self.assertEqual(self.fake.writes[3:], ["edit", "state", "status"])
+        self.assertEqual(self.fake.writes[3:], ["edit", "state", "note", "status"])
+        self.assertIn(f"add subtracts | [{head[:7]}](", previous["body"])
+        self.assertIn(f"/commit/{head})", previous["body"])
+        self.assertNotIn("| [F1]", self.fake.state_body)
+        self.assertIn("No open issues", self.fake.state_body)
         self.assertEqual(self.fake.statuses[-1][1:], ("passing", "pass: 0 blocking, 0 non-blocking open"))
 
     def test_writes_are_spaced_and_a_rate_limit_is_waited_out(self):

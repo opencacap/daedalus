@@ -123,6 +123,7 @@ class GitLab:
         self.project = f"/projects/{urllib.parse.quote(project, safe='')}"
         self.mr = f"{self.project}/merge_requests/{number}"
         self.page = f"{web}/{project}/-/merge_requests/{number}"
+        self.commit_url = f"{web}/{project}/-/commit/"
         self.login, self.users, self.bots, self.permissions = None, {}, {}, {}
 
     # Calls.

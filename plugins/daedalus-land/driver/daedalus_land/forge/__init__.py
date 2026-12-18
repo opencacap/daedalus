@@ -36,8 +36,8 @@ The operations:
     git_auth(url)                       the HTTP header git fetches the repository at `url` with, or None when
                                         the credential cannot reach it (another host, or an App not installed)
 
-and the attributes `comment_limit`, the longest comment body the forge takes, in characters, and `hints`,
-what the gate summary adds on this forge (see `gate.decide`).
+and the attributes `commit_url`, the URL prefix for a commit SHA, `comment_limit`, the longest comment body
+the forge takes, in characters, and `hints`, what the gate summary adds on this forge (see `gate.decide`).
 
 No adapter has an operation that resolves a thread, approves, requests changes, or merges.
 

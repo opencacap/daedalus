@@ -198,6 +198,9 @@ def headline(gate, still_open):
     return f"**No open issues** on `{head}`."
 
 
+ISSUE_TABLE = "| Issue | Severity | What is wrong |\n|---|---|---|"
+
+
 def comment_body(state, gate, notes=(), post=None):
     """Return the state comment: the verdict, what the round reviewed, the open issues, the round history, and
     the marker.
@@ -225,7 +228,7 @@ def comment_body(state, gate, notes=(), post=None):
     others = [note for note in notes if not note.startswith(SPEC_NOTE)]
     lines += [f"- {note}" for note in others] + ([""] if others else [])
     if still_open:
-        lines += ["| Issue | Severity | What is wrong |", "|---|---|---|"]
+        lines.append(ISSUE_TABLE)
         lines += [f"| {f['id']} | {SEVERITY_NAMES[f['severity']]} | {title_of(f)} |" for f in still_open] + [""]
     lines += ["<details><summary>Round history</summary>", ""]
     lines += [f"Rounds 1 to {rounds[0]['n'] - 1} are no longer kept.", ""] if rounds[0]["n"] > 1 else []
