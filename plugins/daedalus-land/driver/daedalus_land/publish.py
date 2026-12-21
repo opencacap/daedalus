@@ -103,7 +103,9 @@ def read(adapter, repo=None, identity=None):
                 "reasons": [f"state edited by {states.one_line(editor)}"], "notes": notes}
     marked = {}
     for comment in own:
-        marker = FINDING_MARKER.search(comment["body"]) if comment["thread"] == comment["id"] else None
+        # A finding's comment starts a thread, or is on the PR and names the file it is about.
+        on_pr = comment["thread"] is None and comment["path"]
+        marker = FINDING_MARKER.search(comment["body"]) if comment["thread"] == comment["id"] or on_pr else None
         if marker:
             marked.setdefault(int(marker[2]), comment)
     if holder and not state:

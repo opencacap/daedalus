@@ -30,6 +30,11 @@ SIDES = {"new": "RIGHT", "old": "LEFT"}
 SPEC_OWNERS = "DAEDALUS_LAND_SPEC_OWNERS"  # other owners whose spec repositories an App may read
 TOKEN_SECONDS = 3000  # an installation token lasts an hour: a new one is minted after 50 minutes
 CREDENTIAL_KEYS = {"token": {"kind", "token"}, "github-app": {"kind", "appId", "privateKey"}}
+# A finding on a file that the PR does not change is a comment on the PR, and its last line names the file,
+# the lines, and the head they were read at, so that the comment can be adopted as a finding again.
+ON_PR = "\n\n_[`{path}` {lines}]({url}) {verb} outside the PR's files, so this comment is on the pull request._"
+ON_PR_LINE = re.compile(r"\n\n_\[`([^`\n]+)` lines? (\d+(?:-\d+)?)\]\(\S+?/blob/([0-9a-f]{40})/\S+?\) (?:is|are) outside "
+                        r"the PR's files, so this comment is on the pull request\._\s*\Z")
 
 
 def matches(url):
@@ -319,18 +324,20 @@ class GitHub:
                     if raw["filename"] in paths}
 
     def post_block(self, head, block):
-        """Post one round: a `COMMENT` review with the comments on lines, then one call per comment on a file.
+        """Post one round: a `COMMENT` review with the comments on lines, then one call per comment on a file or the PR.
 
         GitHub takes a line only when the PR diff shows it, and the reviews endpoint documents no comment on
-        a whole file, so a finding outside every hunk is posted with the single-comment endpoint.
+        a whole file, so a finding outside every hunk is posted with the single-comment endpoint. That endpoint
+        takes a file only when the PR changes it (HTTP 422 otherwise), so a finding on any other file is a
+        comment on the PR. Such a finding has no thread: a ruling on it is a comment on the PR that names it.
         """
         shown = self.diff_hunks({comment["anchor"]["path"] for comment in block["comments"]})
-        on_lines, on_files = [], []
+        on_lines, on_files, on_pr = [], [], []
         for comment in block["comments"]:
             anchor = comment["anchor"]
             lines = set(range(anchor["startLine"], anchor["line"] + 1))
             inside = any(lines <= hunk[anchor["side"]] for hunk in shown.get(anchor["path"], ()))
-            (on_lines if inside else on_files).append(comment)
+            (on_lines if inside else on_files if anchor["path"] in shown else on_pr).append(comment)
         review = {"commit_id": head, "body": block["body"], "event": "COMMENT", "comments": [{
             "path": comment["anchor"]["path"], "line": comment["anchor"]["line"], "side": SIDES[comment["anchor"]["side"]],
             "body": comment["body"],
@@ -344,7 +351,7 @@ class GitHub:
                 raise
             # GitHub refuses a whole review for one line it does not take. Nothing was posted, so the review
             # goes again with its one line of text, and every comment goes on its file.
-            on_lines, on_files = [], block["comments"]
+            on_lines, on_files = [], [comment for comment in block["comments"] if comment["anchor"]["path"] in shown]
             posted = self.send("POST", f"{self.pull}/reviews", {**review, "comments": []})
         ids = {}
         with shaped("a review"):
@@ -362,7 +369,19 @@ class GitHub:
                     "body": wanted["body"] + ON_FILE.format(lines), "commit_id": head, "path": anchor["path"],
                     "subject_type": "file"}))
                 ids[wanted["findingId"]] = {"commentId": comment["id"], "threadId": comment["thread"]}
+            for wanted in on_pr:
+                body = wanted["body"] + self.on_pr(head, wanted["anchor"])
+                comment = note(self.send("POST", f"{self.issue}/comments", {"body": body}))
+                ids[wanted["findingId"]] = {"commentId": comment["id"], "threadId": comment["thread"]}
         return ids
+
+    def on_pr(self, head, anchor):
+        """Return the last line of a comment on the PR: a link to the finding's lines at the round's head."""
+        start, end = anchor["startLine"], anchor["line"]
+        lines, verb, fragment = ((f"line {end}", "is", f"L{end}") if start == end
+                                 else (f"lines {start}-{end}", "are", f"L{start}-L{end}"))
+        url = f"{self.web}/{self.owner}/{self.repo_name}/blob/{head}/{urllib.parse.quote(anchor['path'])}#{fragment}"
+        return ON_PR.format(path=anchor["path"], lines=lines, url=url, verb=verb)
 
 
 def author(raw):
@@ -373,11 +392,16 @@ def author(raw):
 
 
 def note(raw):
-    """Return a top-level comment on the PR (an issue comment) in the neutral shape."""
+    """Return a top-level comment on the PR (an issue comment) in the neutral shape.
+
+    A finding's comment on the PR names its file, lines and commit in its last line (ON_PR), and keeps them.
+    """
     login, bot = author(raw)
+    body = str(raw.get("body") or "")
+    on_pr = ON_PR_LINE.search(body)
+    path, line, commit = on_pr.groups() if on_pr else (None, None, None)
     return {"id": f"issues/comments/{int(raw['id'])}", "thread": None, "author": login, "bot": bot,
-            "body": str(raw.get("body") or ""), "path": None, "line": None, "commit": None,
-            "createdAt": str(raw["created_at"])}
+            "body": body, "path": path, "line": line, "commit": commit, "createdAt": str(raw["created_at"])}
 
 
 def on_code(raw):
