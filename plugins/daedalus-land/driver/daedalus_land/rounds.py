@@ -201,10 +201,23 @@ def absorb(state, reported, matches, number):
     return new, count, again, lines, seen
 
 
-def plan(repo, target, state, base, head, full, disputed):
+def seen_head(state, finding):
+    """Return the head of the last round that saw `finding`, or None once that round has left the history."""
+    return next((r["head"] for r in state["rounds"] if r["n"] == finding.get("lastSeen")), None)
+
+
+def since(repo, target, seen, base, head):
+    """Return the regions of the PR diff that changed since the head `seen`, or None when `seen` cannot be read."""
+    seen_base = merge_base(repo, target, seen) if seen and (commit(repo, seen) or fetch(repo, seen)) else None
+    return delta.interdiff(repo, seen_base, seen, base, head)["regions"] if seen_base else None
+
+
+def plan(repo, target, state, base, head, full, disputed, resolved=()):
     """Decide the round's kind and say why. Returns the interdiff too, and the last reviewed head when it can be read.
 
-    `full` says who or what asked for a full round, if anything did. With no baseline, everything the PR
+    `full` says who or what asked for a full round, if anything did. `resolved` names the findings whose
+    thread a person resolved since a verifier last saw them: like a dispute, that is reason enough for a
+    delta round that only rechecks. With no baseline, everything the PR
     changes is new to the review, so the whole PR diff is the delta. A last reviewed head that the checkout
     lacks, as in a clone made after a rebase, is asked of the remote once.
     """
@@ -221,9 +234,10 @@ def plan(repo, target, state, base, head, full, disputed):
     if last and last["kind"] == "full" and not last["complete"] and last["head"] == head:
         # Nothing else remembers that a full round was asked for, and a skip here would pass the gate.
         return "full", f"the full round on {head[:7]} was incomplete", changed, old
-    if not changed["files"] and not disputed:
+    if not changed["files"] and not disputed and not resolved:
         return "skipped", f"no new changes since {old[:7]}", changed, old
-    return "delta", f"changes since {old[:7]}" if changed["files"] else "a new dispute", changed, old
+    why = f"changes since {old[:7]}" if changed["files"] else "a new dispute" if disputed else "a resolved thread"
+    return "delta", why, changed, old
 
 
 def run_round(repo, target, state, options, runner, workdir):
@@ -250,15 +264,19 @@ def run_round(repo, target, state, options, runner, workdir):
     ruled = rulings.read(state, None if reasons else options.get("replies"), classifier, number, reasons)
     asked = {**(options.get("disputes") or {}), **ruled["disputes"]}
     disputes = {f["id"]: asked[f["id"]] for f in state["findings"] if f["state"] in states.OPEN_STATES and f["id"] in asked}
+    # A resolve is no ruling, but it says someone thinks the finding is done: a verifier looks once per head.
+    threads = set((options.get("replies") or {}).get("resolved") or []) if not reasons else set()
+    resolved = {f["id"] for f in state["findings"]
+                if f["state"] in states.OPEN_STATES and f["threadId"] in threads and seen_head(state, f) != head}
     full = "with --full" if options.get("full") else ruled["full"] and f"by {ruled['full']}"
-    kind, why, changed, old = plan(repo, target, state, base, head, full, disputes)
+    kind, why, changed, old = plan(repo, target, state, base, head, full, disputes, resolved)
     path = options.get("path") or settings["path"]
     model = settings["models"]["review"]["full" if kind == "full" else "delta"]
     budget = options.get("budget") or settings["budget"]["fullUsd" if kind == "full" else "deltaUsd"]
 
     lines, edited = matching.follow(repo, state, old, head, changed, base)
     lines = ruled["lines"] + lines
-    due = recheck.due(state["findings"], changed["files"], disputes)
+    due = recheck.due(state["findings"], changed["files"], disputes, resolved)
 
     prompt = None
     patch, known = Path(workdir) / PATCH_NAME, Path(workdir) / recheck.FILE_NAME
@@ -309,13 +327,25 @@ def run_round(repo, target, state, options, runner, workdir):
     if not reasons:
         new, outside_count, again, more, seen = absorb(state, report["findings"], matches, number)
         lines += more
+        windows = {}
         for item in due:
             entry, was = rechecked[item["id"]], item["state"]
+            # A fix counts when it is in code that changed since a verifier or a review last saw the finding.
+            # A finding outside earlier deltas was not looked at there, so their changes count too.
+            looked = seen_head(state, item)
+            if looked not in windows:
+                window = since(repo, target, looked, base, head) if looked not in (old, head) else None
+                windows[looked] = recheck.merged(changed["regions"], window or {})
             line = recheck.settle(item, entry, disputes.get(item["id"]), item["id"] not in edited,
-                                  changed["regions"], item["id"] in again, head)
+                                  windows[looked], item["id"] in again, head)
+            if line is None and item["id"] in resolved:
+                line = f"{item['id']}: rechecked after its thread was resolved, {rulings.REJUDGED[item['state']]}"
             lines += [line] if line else []
+            item["lastSeen"] = number
             checked.append({"id": item["id"], "result": entry["result"], "from": was, "to": item["state"]})
             rulings.rejudged(ruled, item, entry, head)
+            if item["id"] in resolved and item["id"] not in disputes:
+                rulings.resolved_reply(ruled, item, entry, head)
     lenses = report.get("lenses") or {}
     skipped = [
         {**lens, "reason": "delta round"} if kind == "delta" and lens.get("id") == "spec" else lens

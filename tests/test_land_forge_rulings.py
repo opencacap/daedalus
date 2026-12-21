@@ -171,13 +171,27 @@ class RulingsSuite:
         self.assertIn("- and 6 more", self.fake.state_body)
         self.assertEqual(len(self.fake.state["rulings"]), 2)
 
-    def test_a_resolved_thread_without_a_ruling_is_reported_and_still_blocks(self):
+    def test_a_resolved_thread_without_a_ruling_is_rechecked_once_and_still_blocks_while_open(self):
         self.fake.resolve("F1")
 
-        second = self.round("r2")
+        second = self.round("r2")  # nothing changed since round 1 saw F1
 
-        self.assertEqual(second.report["notes"], ["F1: thread resolved without a ruling"])
+        self.assertEqual((second.report["kind"], second.report["notes"]), ("skipped", ["F1: thread resolved without a ruling"]))
         self.assertIn("thread resolved without a ruling", self.fake.state_body)
+        self.assertEqual(self.fake.statuses[-1][1], "failing")
+
+        self.push(**{"src/other.py": "x = 1\n"})
+        third = self.round("r3", replay=[recorded(core_report(recheck=[rechecked("F1")]))])
+
+        self.assertEqual(third.report["notes"], [
+            "F1: thread resolved without a ruling", "F1: rechecked after its thread was resolved, kept open"])
+        self.assertEqual(self.fake.replies_in("F1")[-1], (
+            self.fake.bot, "Rechecked F1 after its thread was resolved: kept open. src/app.py:22 — the code shows it."))
+        self.assertEqual(self.fake.statuses[-1][1], "failing")
+
+        fourth = self.round("r4")  # the same head: a verifier has seen F1 there since the resolve
+
+        self.assertEqual((fourth.report["kind"], fourth.report["calls"]), ("skipped", []))
         self.assertEqual(self.fake.statuses[-1][1], "failing")
 
     def test_replies_from_a_reader_are_counted_and_never_reach_the_classifier(self):

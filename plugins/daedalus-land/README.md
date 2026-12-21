@@ -5,7 +5,7 @@
 - Round 1 reviews the whole PR.
 - Each later round reviews only what changed since the last reviewed head. Findings on code that the push did not touch are counted and not posted.
 - Each posted finding gets a PR-scoped id such as `F7`, and keeps it: a finding that a later round reports again is matched to its id.
-- Open findings are rechecked when a push changes their file. A finding closes only when a verifier confirms the fix, or when its code is deleted.
+- Open findings are rechecked when a push changes their file, or when a person resolves their thread after a push. A finding closes only when a verifier confirms the fix, or when its code is deleted.
 - The PR's author and people with write access answer a finding in plain language. A round reads the replies: it records a ruling (`accept`, `defer`, `dismiss`), or it sends a finding that someone disputes back to a fresh verifier.
 - One gate says `pass`, `blocked`, or `incomplete` for the PR's head.
 
@@ -428,16 +428,20 @@ A finding outside the round that matches nothing is **held**: kept in `held[]` u
 
 ## Recheck
 
-An open finding is rechecked when its file is in the delta. The code review gets these findings through `--recheck`, and a fresh verifier answers for each one. In a round with no baseline, the whole PR diff is the delta.
+An open finding is rechecked when its file is in the delta, when it has a dispute, or when its thread is resolved and the head moved since a verifier or a review last saw it. The code review gets these findings through `--recheck`, and a fresh verifier answers for each one. In a round with no baseline, the whole PR diff is the delta.
 
 | Verifier's answer | The finding |
 | --- | --- |
 | `open` | Stays open, and takes the verifier's current code and location as its anchor. |
 | `cannot tell` | Becomes `cannot tell`, which still blocks at C or H. |
-| `fixed` | Closes as `fixed` (`F7: fixed at abc1234`), with two exceptions. When the finding's code is unchanged, the verifier's citation must be in or next to a hunk of the delta patch, in any file; otherwise the finding stays open with `F7: fixed claimed, no change in delta`. And when the same round's review reports the finding again, it stays open. |
+| `fixed` | Closes as `fixed` (`F7: fixed at abc1234`), with two exceptions. When the finding's code is unchanged, the verifier's citation must be in or next to code that changed since a verifier or a review last saw the finding, in any file; otherwise the finding stays open with `F7: fixed claimed, no change in delta`. And when the same round's review reports the finding again, it stays open. |
 | `refuted` | Stays open: `F7: recheck refuted without a dispute, kept open`. Two verifiers that disagree on unchanged code are run-to-run variance. |
 
 "Next to" means inside a hunk of the delta patch, which holds 3 lines of context around each delta line. Where the push removed lines that the PR had added, the patch cannot show where they were, so a citation anywhere in that file counts.
+
+The changes that count are this round's delta, plus every change since the round that last saw the finding: the round that posted it, reported it again, or rechecked it. A finding whose file sat out the deltas of earlier rounds was not looked at there, so a fix made in another file during those rounds still counts. When that round has left the round history, only this round's delta counts.
+
+**A resolved thread is rechecked once per head.** A bare resolve is no ruling, but it says that someone thinks the finding is done. When the head moved since a verifier or a review last saw the finding, the round sends it to the recheck, even with no other change: `delta`, `a resolved thread`. The bot answers in the thread: `Rechecked F7 after its thread was resolved: kept open.`, or `fixed at abc1234`, with the verifier's citation when it backs the outcome. A resolve on a head that a verifier already saw starts no recheck: the code is what that verifier judged. In CI, a resolve starts no run on either forge: it takes effect at the next push or the next manual run.
 
 A finding can have a **dispute**: a reply that argues against it ([Rulings and disputes](#rulings-and-disputes)). A disputed finding is rechecked even when nothing changed, the dispute goes to the verifier as an unverified claim, and the guard on `fixed` does not apply. `refuted` after a dispute withdraws an M or L finding, and marks a C or H finding `withdrawal proposed`, which still blocks until a person confirms.
 
@@ -465,7 +469,7 @@ People answer a finding in plain language, with no command syntax. Each round re
 - **Rulings are append-only snapshots.** `rulings[]` in the state keeps the kind, the reason, the user, the comment id, the time, and the round. The cursor is by comment id, so an edit or a deletion of the reply later changes nothing. A newer reply changes the ruling, and the latest valid one wins. A ruling never expires. It ends on `reopen`.
 - **A ruling is recorded only for a finding that is open or ruled.** For any other state the report says so: `F7: accept by bob not recorded, the finding is fixed`.
 - **A dispute is answered in the thread**, in the finding's one reply of the round: `Rechecked F7 after the reply by bob: kept open. <the verifier's citation>`, or `withdrawn`, `withdrawal proposed`, or `fixed at abc1234`. The recheck is a fresh evaluation in the code review, never a follow-up turn. A dispute on a finding that is not open is not rechecked, and the report says so.
-- **A bare thread resolve is not a ruling.** The finding stays open, and the report says `F7: thread resolved without a ruling`. The bot never resolves or unresolves a thread.
+- **A bare thread resolve is not a ruling.** The finding stays open, and the report says `F7: thread resolved without a ruling`. It sends the finding to the [recheck](#recheck) once per head, which may close it as `fixed`. The bot never resolves or unresolves a thread.
 - **A classifier call that fails**, or an answer that does not label every pair, makes the round `incomplete` before any review runs. Nothing is recorded, and the cursor stays, so the next round reads the same replies again.
 - **A request for a full round** is a comment that mentions the bot (`@<bot>`) from someone who may rule. The same classifier call says whether it asks for a review of the whole PR.
 
@@ -703,7 +707,7 @@ These are defaults the spec left open. They may change with evidence.
 | A reply with a ruling and no reason from a top-level comment | The bot asks for the reason in the finding's thread. |
 | A request for a full round | A mention of the bot's login by someone who may rule, which the classifier reads as a request for a review of the whole PR. |
 | Two replies of the bot for one finding in one round | Only the last is posted. |
-| Resolved threads | Read every round: on GitHub with GraphQL `reviewThreads`, 100 a page, and on GitLab from the discussions. A resolved thread of an open finding is reported every round. On GitLab, a resolved thread that a push outdated is not reported. |
+| Resolved threads | Read every round: on GitHub with GraphQL `reviewThreads`, 100 a page, and on GitLab from the discussions. A resolved thread of an open finding is reported every round, and rechecked once per head. On GitLab, a resolved thread that a push outdated is not reported. |
 | Sanitizing | A port of `sanitizeContent` only. It redacts GitHub tokens, and no other secret. |
 | First line of a reopened finding's comment | `**F7 (H)** — reopened at <short head SHA>`. |
 | A full round with no `--spec` | The code review looks for the spec. On `Review stopped: no spec found`, one rerun with `--spec none`. |

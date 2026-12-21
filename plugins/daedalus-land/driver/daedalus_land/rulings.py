@@ -268,3 +268,16 @@ def rejudged(out, finding, entry, head):
         found = REJUDGED[finding["state"]] + (f" at {head[:7]}" if finding["state"] == "fixed" else "")
         why = brief(entry.get("citation") or "")
         out["replies"][finding["id"]] = f"Rechecked {finding['id']} after the reply by {user}: {found}." + (f" {why}" if why else "")
+
+
+def resolved_reply(out, finding, entry, head):
+    """Make the finding's one reply of the round say what the recheck after its thread was resolved found.
+
+    The verifier's citation is quoted only when it backs the outcome: a `fixed` that the guard kept open
+    cites a fix the round did not accept.
+    """
+    if finding["threadId"]:
+        found = REJUDGED[finding["state"]] + (f" at {head[:7]}" if finding["state"] == "fixed" else "")
+        why = brief(entry.get("citation") or "") if entry["result"] == finding["state"] else ""
+        out["replies"][finding["id"]] = (f"Rechecked {finding['id']} after its thread was resolved: {found}."
+                                         + (f" {why}" if why else ""))
