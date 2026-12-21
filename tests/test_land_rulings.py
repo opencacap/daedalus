@@ -351,6 +351,61 @@ class BareResolveTest(RulingsCase):
         self.assertEqual((self.finding(result)["state"], result.gate["blocking"]), ("open", ["F1"]))
         self.assertIn("F1: thread resolved without a ruling", result.text("state-comment.md"))
         self.assertNotIn("F2: thread resolved", result.text("state-comment.md"))
+        # Nothing changed since round 1 saw F1, so a recheck could only disagree with that verifier.
+        self.assertEqual(result.report["kind"], "skipped")
+
+    def test_a_fix_in_another_file_from_an_earlier_round_closes_the_finding_once_its_thread_is_resolved(self):
+        # Round 2 fixes F1 at its caller. src/app.py is not in that delta, so nothing rechecks F1 there.
+        head = self.push(**{"src/caller.py": "total = add(*sorted((1, 2), reverse=True))\n"})
+        second = self.later(replay=[recorded(core_report())])
+        self.assertNotIn("--recheck", second.report["calls"][0]["prompt"])
+        fixed = rechecked("F1", "fixed", citation="src/caller.py:1 — the only caller passes the operands swapped.")
+
+        third = self.later(resolved=["t1"], name="r3", state="r2", replay=[recorded(core_report(recheck=[fixed]))])
+
+        self.assertEqual((third.report["kind"], third.report["reason"]), ("delta", "a resolved thread"))
+        self.assertEqual(self.finding(third)["state"], "fixed")
+        self.assertIn(f"F1: fixed at {head[:7]}", third.report["notes"])
+        self.assertEqual(third.payload["replies"], [{"findingId": "F1", "body": (
+            f"Rechecked F1 after its thread was resolved: fixed at {head[:7]}. "
+            "src/caller.py:1 — the only caller passes the operands swapped.")}])
+        self.assertEqual(third.gate["state"], "pass")
+
+    def test_a_finding_reported_again_outside_the_delta_keeps_the_changes_since_its_earlier_sighting(self):
+        head = self.push(**{"src/caller.py": "total = add(*sorted((1, 2), reverse=True))\n"})
+        self.later(replay=[recorded(core_report())])
+        fixed = rechecked("F1", "fixed", citation="src/caller.py:1 — the only caller passes the operands swapped.")
+        again = finding(line="22", section="pre-existing")  # the same F1, outside the round's (empty) delta
+
+        third = self.later(resolved=["t1"], name="r3", state="r2",
+                           replay=[recorded(core_report(again, recheck=[fixed]))])
+
+        self.assertEqual(self.finding(third)["state"], "fixed")
+        self.assertIn(f"F1: fixed at {head[:7]}", third.report["notes"])
+
+    def test_a_resolve_after_a_push_that_fixes_nothing_keeps_the_finding_open_and_is_rechecked_once_per_head(self):
+        self.push(**{"src/other.py": "x = 1\n"})
+        self.later(replay=[recorded(core_report())])
+        fixed = rechecked("F1", "fixed", citation="src/app.py:22 — the operands are in order.")
+
+        third = self.later(resolved=["t1"], name="r3", state="r2", replay=[recorded(core_report(recheck=[fixed]))])
+
+        self.assertEqual((third.report["kind"], self.finding(third)["state"]), ("delta", "open"))
+        self.assertIn("F1: fixed claimed, no change in delta", third.report["notes"])
+        self.assertEqual(third.payload["replies"], [
+            {"findingId": "F1", "body": "Rechecked F1 after its thread was resolved: kept open."}])
+        self.assertEqual(third.gate["blocking"], ["F1"])
+
+        fourth = self.later(resolved=["t1"], name="r4", state="r3")
+
+        self.assertEqual((fourth.report["kind"], fourth.report["calls"]), ("skipped", []))
+        self.assertEqual(fourth.gate["blocking"], ["F1"])
+
+        self.push(**{"src/other.py": "x = 2\n"})
+        fifth = self.later(resolved=["t1"], name="r5", state="r4",
+                           replay=[recorded(core_report(recheck=[rechecked("F1")]))])
+
+        self.assertEqual([k["id"] for k in json.loads(fifth.text("recheck.json"))], ["F1"])  # a new head: once more
 
 
 if __name__ == "__main__":

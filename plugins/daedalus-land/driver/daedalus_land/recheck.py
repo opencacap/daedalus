@@ -14,9 +14,20 @@ RESULTS = ("fixed", "open", "refuted", "cannot tell")
 CITATION = re.compile(r"\s*`?(.+?):(\d+)(?:-(\d+))?")
 
 
-def due(findings, files, disputes):
-    """Return the findings a round rechecks: the open ones whose file is in the delta, or that have a new dispute."""
-    return [f for f in findings if f["state"] in OPEN_STATES and (f["file"] in files or f["id"] in disputes)]
+def due(findings, files, disputes, resolved=()):
+    """Return the findings a round rechecks: the open ones whose file is in the delta, that have a new dispute,
+    or whose thread a person resolved since a verifier last saw them (`resolved`, by finding id)."""
+    return [f for f in findings
+            if f["state"] in OPEN_STATES and (f["file"] in files or f["id"] in disputes or f["id"] in resolved)]
+
+
+def merged(*maps):
+    """Return the union of delta regions: per file its HEAD line ranges, or None where any change can be anywhere."""
+    out = {}
+    for regions in maps:
+        for path, ranges in regions.items():
+            out[path] = None if ranges is None or (path in out and out[path] is None) else [*out.get(path, []), *ranges]
+    return out
 
 
 def entries(findings, disputes):
@@ -57,7 +68,9 @@ def settle(finding, entry, dispute, unchanged, regions, reported_again, head):
     """Apply one recheck result to `finding`, and return the line it adds to the round report, or None.
 
     `dispute` is the reply that argues against the finding, if the round has one. `unchanged` says that the
-    finding's code is at HEAD as it was. `reported_again` says that this round's review found it again.
+    finding's code is at HEAD as it was. `regions` are the changes since a verifier or a review last saw the
+    finding, which is this round's delta unless the finding sat out earlier rounds. `reported_again` says that
+    this round's review found it again.
     """
     name, result = finding["id"], entry["result"]
     if result == "refuted" and dispute:
