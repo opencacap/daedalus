@@ -20,6 +20,8 @@ from test_land_forge import ADDED, ForgeCase
 from daedalus_land import credential, forge, publish
 from daedalus_land.gitio import Stop
 
+UNCHANGED = "docs/agents/quality-gate.yml"  # on the base branch, and not in the PR's diff
+
 FAKE_CLAUDE = """\
 #!/usr/bin/env python3
 import json, os
@@ -129,6 +131,36 @@ class PostingTest(GitHubCase):
         adopted, = self.fake.state["findings"]
         self.assertEqual((adopted["line"], adopted["code"], adopted["claim"]),
                          ("2-3", "line 2\nline 3", "The operands are swapped."))
+
+    def test_a_finding_on_a_file_the_pr_does_not_change_is_a_comment_on_the_pr(self):
+        head = self.push(**{"src/app.py": numbered(20) + ADDED})
+        self.review("r1", replay=[recorded(core_report(finding(line="22"), finding(file=UNCHANGED, line="1-2")))])
+
+        self.publish("r1")
+
+        self.assertEqual(self.fake.writes, ["block", "note", "state", "status"])
+        block, = self.fake.blocks
+        self.assertEqual([c["path"] for c in block["comments"]], ["src/app.py"])
+        on_pr, = [n for n in self.fake.notes if "<!-- daedalus-land:F2 -->" in n["body"]]
+        self.assertTrue(on_pr["body"].endswith(
+            f"_[`{UNCHANGED}` lines 1-2](https://github.com/acme/widgets/blob/{head}/{UNCHANGED}#L1-L2) "
+            "are outside the PR's files, so this comment is on the pull request._"))
+        f2 = self.fake.state["findings"][1]
+        self.assertEqual((f2["commentId"], f2["threadId"]), (f"issues/comments/{on_pr['id']}", None))
+
+    def test_a_finding_on_the_pr_is_adopted_with_its_file_and_lines(self):
+        self.push(**{"src/app.py": numbered(20) + ADDED})
+        code = "\n".join((self.repo.root / UNCHANGED).read_text(encoding="utf-8").split("\n")[:2])
+        self.round("r1", replay=[recorded(core_report(finding(file=UNCHANGED, line="1-2", code=code)))])
+        self.fake.delete_state()
+
+        still = rechecked("F1", file=UNCHANGED, line="1-2", code=code)
+        self.round("r2", replay=[recorded(core_report(recheck=[still]))])
+
+        adopted, = self.fake.state["findings"]
+        self.assertEqual((adopted["file"], adopted["line"], adopted["code"], adopted["threadId"]),
+                         (UNCHANGED, "1-2", code, None))
+        self.assertEqual(sum("<!-- daedalus-land:F1 -->" in n["body"] for n in self.fake.notes), 1)
 
     def test_comments_are_read_across_pages(self):
         self.fake.page_size = 1
