@@ -371,6 +371,18 @@ class BareResolveTest(RulingsCase):
             "src/caller.py:1 — the only caller passes the operands swapped.")}])
         self.assertEqual(third.gate["state"], "pass")
 
+    def test_a_finding_reported_again_outside_the_delta_keeps_the_changes_since_its_earlier_sighting(self):
+        head = self.push(**{"src/caller.py": "total = add(*sorted((1, 2), reverse=True))\n"})
+        self.later(replay=[recorded(core_report())])
+        fixed = rechecked("F1", "fixed", citation="src/caller.py:1 — the only caller passes the operands swapped.")
+        again = finding(line="22", section="pre-existing")  # the same F1, outside the round's (empty) delta
+
+        third = self.later(resolved=["t1"], name="r3", state="r2",
+                           replay=[recorded(core_report(again, recheck=[fixed]))])
+
+        self.assertEqual(self.finding(third)["state"], "fixed")
+        self.assertIn(f"F1: fixed at {head[:7]}", third.report["notes"])
+
     def test_a_resolve_after_a_push_that_fixes_nothing_keeps_the_finding_open_and_is_rechecked_once_per_head(self):
         self.push(**{"src/other.py": "x = 1\n"})
         self.later(replay=[recorded(core_report())])

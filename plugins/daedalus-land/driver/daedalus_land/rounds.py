@@ -277,6 +277,8 @@ def run_round(repo, target, state, options, runner, workdir):
     lines, edited = matching.follow(repo, state, old, head, changed, base)
     lines = ruled["lines"] + lines
     due = recheck.due(state["findings"], changed["files"], disputes, resolved)
+    # Read before `absorb` moves `lastSeen` of a finding reported again to this round, which has no head yet.
+    looked = {item["id"]: seen_head(state, item) for item in due}
 
     prompt = None
     patch, known = Path(workdir) / PATCH_NAME, Path(workdir) / recheck.FILE_NAME
@@ -332,12 +334,12 @@ def run_round(repo, target, state, options, runner, workdir):
             entry, was = rechecked[item["id"]], item["state"]
             # A fix counts when it is in code that changed since a verifier or a review last saw the finding.
             # A finding outside earlier deltas was not looked at there, so their changes count too.
-            looked = seen_head(state, item)
-            if looked not in windows:
-                window = since(repo, target, looked, base, head) if looked not in (old, head) else None
-                windows[looked] = recheck.merged(changed["regions"], window or {})
+            seen_at = looked[item["id"]]
+            if seen_at not in windows:
+                window = since(repo, target, seen_at, base, head) if seen_at not in (old, head) else None
+                windows[seen_at] = recheck.merged(changed["regions"], window or {})
             line = recheck.settle(item, entry, disputes.get(item["id"]), item["id"] not in edited,
-                                  windows[looked], item["id"] in again, head)
+                                  windows[seen_at], item["id"] in again, head)
             if line is None and item["id"] in resolved:
                 line = f"{item['id']}: rechecked after its thread was resolved, {rulings.REJUDGED[item['state']]}"
             lines += [line] if line else []
