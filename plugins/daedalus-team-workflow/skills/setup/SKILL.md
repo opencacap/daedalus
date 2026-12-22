@@ -21,7 +21,7 @@ Check whether the agent instructions already lead to the issue tracker, the doma
 
 ### Session names
 
-Configure one format for the main session across all skills. Use the team's supplied format. For a new setup, offer `[{parent} / ]{id} · {title}`, a custom format or an opt-out. Square brackets mark an optional segment. Show how the same ticket renders on its own and under a parent, using the project's identifiers and punctuation.
+Configure one format for the main session across all skills. Use the team's supplied format. For a new setup, offer `[{parent} / ]{id} # {title}`, a custom format or an opt-out. Square brackets mark an optional segment. Show how the same ticket renders on its own and under a parent, using the project's identifiers and punctuation.
 
 Record that single choice in the tracker instructions linked from the repository's canonical agent instructions. When enabled, include the format, the source of any repository prefix, and a pointer to `skills/setup/session-names.md` in the installed `daedalus-team-workflow` plugin.
 
