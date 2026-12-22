@@ -62,7 +62,7 @@ Apply these principles proportionally to the change and its risk.
 **Matt Pocock's skills (`mattpocock-skills`) own the engineering workflow. Other installed skills are complementary technical references.**
 
 - Use Matt Pocock's skills for requirements discovery, domain modeling, specification, ticketing, implementation, TDD, and retrospectives when appropriate.
-- When the main session takes on an identified work item, apply the repository's session name format from its tracker instructions. Follow `skills/setup/session-names.md` in the installed `daedalus-team-workflow` plugin.
+- When the main session takes on an identified work item, apply the repository's session name format from its tracker instructions, or the guide's default format when they record none. Follow `skills/setup/session-names.md` in the installed `daedalus-team-workflow` plugin.
 - `grill-with-docs`, `to-spec`, `to-tickets`, `implement`, `implement-spec`, `wayfinder`, and `retro` are user-invoked only (`disable-model-invocation: true`). When one fits, tell the user which command to run, for example `/mattpocock-skills:to-spec`.
 - Use other installed skills as on-demand references for language, framework, security, API, persistence, and verification work.
 - Do not substitute another plugin's overlapping planning, TDD, or code-review workflow (for example ECC, compound-engineering, or caveman's `lean-build`, `safe-refactor`, `surgical-patch`, `migration`, `investigate-first`, and `verify-and-stop`) for the Matt workflow or `daedalus-core:code-review` without a specific reason.

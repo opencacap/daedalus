@@ -36,12 +36,16 @@ Installing the workflow chooses how the agent works, not which findings block a 
 
 To stop using the workflow, disable it and explicitly disable any Caveman, Ponytail or Matt plugins you no longer want. Keep core enabled for review. Existing repository standards, review config and tracker instructions belong to the repository; package changes do not remove them.
 
+## Session names
+
+A session that takes on a ticket is named `{prefix}[#{parent}]#{id} {title}`, for example `APP#80#83 Choose retries`. `/daedalus-team-workflow:setup` infers the three-letter prefix and records it in the repository's tracker instructions. Until then the prefix is `UKN`. A repository can record its own format there, or opt out.
+
 ## Verify session naming
 
 From this plugin directory, run:
 
 ```sh
-./evals/run.sh --case session-names --trust-plugin --allow-tools Read --runs 1 --ablation none --no-publish
+./evals/run.sh --case 'session-names*' --trust-plugin --allow-tools Read --runs 1 --ablation none --no-publish
 ```
 
-The case uses the real hook and naming guide in a temporary copy without marketplace dependencies: it tests naming decisions, not dependency installation, and never renames a real session.
+The cases use the real hook and naming guide in a temporary copy without marketplace dependencies: they test naming decisions, not dependency installation, and never rename a real session.
