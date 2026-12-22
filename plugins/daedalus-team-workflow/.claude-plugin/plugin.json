@@ -1,6 +1,6 @@
 {
   "name": "daedalus-team-workflow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Opt in to shared engineering and testing rules, Matt Pocock's workflow, session naming, Caveman, and Ponytail.",
   "author": {
     "name": "opencacap"

@@ -21,9 +21,15 @@ Check whether the agent instructions already lead to the issue tracker, the doma
 
 ### Session names
 
-Configure one format for the main session across all skills. Use the team's supplied format. For a new setup, offer `[{parent} / ]{id} · {title}`, a custom format or an opt-out. Square brackets mark an optional segment. Show how the same ticket renders on its own and under a parent, using the project's identifiers and punctuation.
+Configure one format for the main session across all skills. Use the team's supplied format. For a new setup, offer `{prefix}[#{parent}]#{id} {title}`, a custom format or an opt-out. Square brackets mark an optional segment. Show how the same ticket renders on its own and under a parent, using the project's identifiers.
 
-Record that single choice in the tracker instructions linked from the repository's canonical agent instructions. When enabled, include the format, the source of any repository prefix, and a pointer to `skills/setup/session-names.md` in the installed `daedalus-team-workflow` plugin.
+Infer the prefix instead of asking for it, and show it in the rendered example so the user can correct it. Take the first that applies:
+
+1. The tracker's project key, such as `OPS` for `OPS-17`.
+2. A short code the repository already uses for itself in its docs, branch names or commit messages.
+3. Three uppercase letters that suggest the repository's name, such as `PAY` for `payments-api`. Avoid the prefix of a sibling repository you can see.
+
+Record that single choice in the tracker instructions linked from the repository's canonical agent instructions. When enabled, include the format with its literal prefix, and a pointer to `skills/setup/session-names.md` in the installed `daedalus-team-workflow` plugin.
 
 On a rerun, reuse a repository-wide choice, including an opt-out. To migrate older per-skill instructions, use a map/child example as a parent/item example. If the team has already approved a common rule, replace the old naming instructions with it in the same edit. Otherwise preview the combined format and confirm it before broadening a previous opt-in or changing an opt-out. Preserve the workflow's claim and publication steps.
 

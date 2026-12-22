@@ -1,6 +1,6 @@
 # Name the session for its primary work item
 
-Only the main session sets its name. Use the single format enabled in the repository's tracker instructions for every skill. If naming is off or unconfigured, keep the current name.
+Only the main session sets its name. Use the single format recorded in the repository's tracker instructions for every skill. If they record no format, use the default format below with the prefix `UKN`. If they opt out, keep the current name.
 
 ## Choose the work item
 
@@ -10,9 +10,13 @@ Keep the same primary item while reading blockers, creating or delegating childr
 
 ## Render and apply the name
 
+The default format is `{prefix}[#{parent}]#{id} {title}`; square brackets mark an optional segment. With the prefix `APP`, ticket 83 is `APP#83 Choose retries` on its own and `APP#80#83 Choose retries` under item 80. Implementing, triaging or claiming that child produces the same name.
+
+`UKN` means that the repository has not recorded a prefix. Do not guess another one while naming a session; `setup` infers and records it.
+
 If the format includes a parent, resolve the item's direct parent from the tracker relationship or the project's documented parent field. Include the optional segment, with its separator, when that parent exists. Omit the entire segment when the source confirms the item is standalone. Mentions, blockers and linked PRs alone do not establish parentage. If the lookup fails, leave the name alone and continue the work.
 
-Use the owning repository for any prefix and copy the item's exact title. In the default format, IDs use the tracker's display references (such as `#83` or `OPS-17`). A custom format can use the bare number. For example, with `APP[#{parent}]#{number} {title}`, ticket 83 is `APP#83 Choose retries` on its own and `APP#80#83 Choose retries` under item 80. Implementing, triaging or claiming that child produces the same name.
+Use the owning repository's prefix and copy the item's exact title. In the default format, an ID is the tracker's reference without a leading `#`, such as `83` or `OPS-17`. When the recorded prefix is the tracker's own project key, use the number alone: `OPS#17`, not `OPS#OPS-17`.
 
 Choose the helper for the surface that displays the name, not just the model provider. Set `$scripts` to the `scripts/` directory beside this guide and `$helper` to its `rename_session.py`. Pass the rendered title as one UTF-8 line on stdin. Use a structured subprocess input or pipe a serializer's rendered output to it. Keep tracker text out of shell source. Preserve the project working directory and the session ID supplied by the host.
 
