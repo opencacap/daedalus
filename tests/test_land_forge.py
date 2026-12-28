@@ -216,6 +216,15 @@ class SummaryTest(unittest.TestCase):
             "| F2 | Medium | Accepted | Accepted one | By alice: a known limit \\| for now |",
         ])
 
+    def test_a_head_that_is_not_a_sha_never_becomes_a_link(self):
+        state = summary_state({"id": "F1", "state": "fixed", "lastSeen": 2, "title": "A"})
+        state["rounds"][1]["head"] = "b" * 40 + ") [click](https://evil.example"
+
+        body = states.comment_body(state, summary_gate(), commit_url="https://example.org/commit/")
+
+        self.assertIn("| F1 | Low | Fixed | A | — |", body)
+        self.assertNotIn("evil.example)", body.rsplit(states.STATE_MARKER, 1)[0].split("<details>")[0])
+
     def test_without_a_commit_url_the_verified_head_is_plain(self):
         state = summary_state({"id": "F1", "state": "fixed", "lastSeen": 2, "title": "A"})
 

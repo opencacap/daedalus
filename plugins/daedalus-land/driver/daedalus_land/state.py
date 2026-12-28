@@ -10,7 +10,7 @@ import re
 import zlib
 from pathlib import Path
 
-from .gitio import Stop
+from .gitio import SHA, Stop
 
 VERSION = 1
 STATE_MARKER = "<!-- daedalus-land:state"
@@ -213,10 +213,11 @@ def resolution(state, finding, commit_url=None):
     """A finding's Resolution cell: the reviewed head that verified its fix, or who ruled on it and why.
 
     A fixed finding was last seen in the round that verified the fix. Once that round has left the history,
-    and for every other state, the cell is a dash.
+    and for every other state, the cell is a dash. The state may come from an untrusted dry-run directory, so a
+    head that is not a full SHA never goes into a link.
     """
     head = seen_head(state, finding)
-    if finding["state"] == "fixed" and head:
+    if finding["state"] == "fixed" and isinstance(head, str) and SHA.fullmatch(head):
         return f"Verified at [{head[:7]}]({commit_url}{head})" if commit_url else f"Verified at `{head[:7]}`"
     ruling = next((r for r in reversed(state["rulings"]) if r["findingId"] == finding["id"]), None)
     if finding["state"] in RULINGS and ruling and ruling["kind"] == finding["state"]:
