@@ -19,7 +19,7 @@ Bốn điều dưới đây giữ cho bản sửa không làm sai thể loại h
 
 4. **Không thuần Việt hoá thuật ngữ Hán-Việt.** Xem cột thứ ba trong `references/sino-vietnamese.md`. Nhiều thuật ngữ khoa học, hành chính và pháp lý là từ Hán-Việt đã được định nghĩa. Chẳng hạn Bộ luật Dân sự phân biệt *chiếm hữu*, *sử dụng* và *định đoạt*; thay bằng từ đời thường có thể làm mất nghĩa pháp lý.
 
-## Cách áp V1–V25 và T1–T6
+## Cách áp V1–V26 và T1–T6
 
 | Pattern | Cách áp dụng trong profile này |
 |---|---|

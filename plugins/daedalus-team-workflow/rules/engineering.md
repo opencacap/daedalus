@@ -28,6 +28,7 @@ Shared engineering rules from the opt-in `daedalus-team-workflow` plugin. A proj
 **Define success, verify it, and report evidence.**
 
 - Verify changes with the repository's actual build, test, lint, and static-analysis tooling.
+- Pair each step of a multi-step plan with a concrete check. For a bug fix, reproduce the failure before verifying the fix when feasible.
 - Run focused checks during implementation and broader checks before delivery when feasible.
 - Report each check as **PASS**, **FAIL**, or **NOT RUN**, with the command and relevant evidence; for **NOT RUN**, say why.
 

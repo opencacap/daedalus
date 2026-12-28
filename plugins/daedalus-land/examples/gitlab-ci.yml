@@ -24,7 +24,7 @@ variables:
   # Pin: replace `main` with a release tag or a commit SHA of opencacap/daedalus that you have read.
   DAEDALUS_REF: main
   DAEDALUS_DIR: /opt/daedalus
-  CLAUDE_CODE_VERSION: "2.1.326"
+  CLAUDE_CODE_VERSION: "2.1.352"
   DAEDALUS_LAND_BUDGET:
     description: Budget for this daedalus-land round in USD. Empty for the config's budget.
     value: ""

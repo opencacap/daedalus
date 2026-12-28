@@ -65,7 +65,7 @@ permissions: {}
 env:
   # Pin: replace `main` with a release tag or a commit SHA of opencacap/daedalus that you have read.
   DAEDALUS_REF: main
-  CLAUDE_CODE_VERSION: "2.1.326"
+  CLAUDE_CODE_VERSION: "2.1.352"
   ROUND_DIR: ${{ github.workspace }}/round
   # The longest one model step may run, in seconds. Keep it well below the review job's `timeout-minutes`,
   # with room for the job's other steps: the driver then ends the round as incomplete by itself, and the

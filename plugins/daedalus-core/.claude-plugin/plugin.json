@@ -1,6 +1,6 @@
 {
   "name": "daedalus-core",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Review code and security on demand against repository standards, with an optional review config and Claude Code Workflow orchestration.",
   "author": {
     "name": "opencacap"

@@ -80,6 +80,16 @@ HIDDEN_ATTRIBUTES = ("alt", "title", "aria-label", "data-[a-zA-Z0-9-]+", "placeh
 GITHUB_TOKENS = (r"gh[pousr]_[A-Za-z0-9]{36}\b", r"github_pat_[A-Za-z0-9_]{11,221}\b")
 
 
+# Unicode Default_Ignorable_Code_Point except emoji selector U+FE0F, plus
+# interlinear annotation controls. Python's stdlib re has no Unicode property escapes.
+_HIDDEN = re.compile(
+    r"[\u00ad\u034f\u061c\u115f-\u1160\u17b4-\u17b5\u180b-\u180f"
+    r"\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0e"
+    r"\ufeff\uffa0\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
+    r"\U000e0000-\U000e0fff]"
+)
+
+
 def sanitize(text):
     """Return reply text as `claude-code-action`'s `sanitizeContent` cleans it, step for step.
 
@@ -97,6 +107,7 @@ def sanitize(text):
     for invisible in ("[​‌‍﻿]", "[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]", "­",
                       "[‪-‮⁦-⁩]"):
         text = re.sub(invisible, "", text)
+    text = _HIDDEN.sub("", text)
     text = re.sub(r"!\[[^\]]*\]\(", "![](", text)
     text = re.sub(r"!\[[^\]]*\](\[[^\]]*\])", r"![]\1", text)
     text = re.sub(r'(\[[^\]]*\]\([^)]+)\s+"[^"]*"', r"\1", text)

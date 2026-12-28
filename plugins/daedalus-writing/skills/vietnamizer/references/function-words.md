@@ -174,5 +174,6 @@ Danh sách này dùng để tìm chỗ cần đọc lại, không dùng để ch
 14. Động từ có thiếu từ chỉ kết quả hoặc hướng mà ngữ cảnh đang cần không? → V1
 15. Danh từ chỉ vật thể cụ thể sau số đếm có thiếu hoặc dùng sai loại từ không? → V5
 16. Cách xưng hô có thay đổi mà ngữ cảnh không giải thích được không? → B15
+17. Từ xưng hô có chỉ đúng người nói, người nghe và người làm việc đó không? → V26
 
 Cuối cùng, đọc thành tiếng để tìm chỗ khó ngắt hoặc chỗ câu kết thúc khi ý chưa khép lại. Đây chỉ là cách phát hiện thêm nghi vấn; phải đối chiếu với pattern và mục **Không flag** trước khi sửa.
