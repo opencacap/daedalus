@@ -240,41 +240,51 @@ def validated(directory, limit, hints=None):
 
 
 def state_comment(adapter, state, decided, notes, post=None):
-    """Return the state comment's body, with each finding id linked to its thread where the forge has room."""
+    """Return the state comment's body, with each finding id linked to its thread and each verified head to its
+    commit, where the forge has room."""
     plain = states.comment_body(state, decided, notes, post)
     links = {finding["id"]: adapter.link(finding["commentId"]) for finding in state["findings"] if finding["commentId"]}
-    visible, marker = plain.rsplit(STATE_MARKER, 1)
-    # The first alternative takes the line of the icon and the badge whole, so nothing in a URL becomes a link.
-    visible = re.sub(r"^(?:<img |!\[\]\().*$|\bF\d+\b",
+    visible, marker = states.comment_body(state, decided, notes, post, adapter.commit_url).rsplit(STATE_MARKER, 1)
+    # The first alternatives take the line of the icon and the badge, and a link already made, whole, so nothing
+    # in a URL becomes a link.
+    visible = re.sub(r"^(?:<img |!\[\]\().*$|\[[^\]\n]*\]\([^)\s]*\)|\bF\d+\b",
                      lambda found: f"[{found[0]}]({links[found[0]]})" if found[0] in links else found[0], visible, flags=re.M)
     linked = visible + STATE_MARKER + marker
     return linked if len(linked) <= adapter.comment_limit else plain
 
 
-def archived_summary(body, outcomes, head, commit_url, limit):
-    """Keep the posted text and thread links, but retire the marker and annotate the old issue rows."""
+def archived_summary(body, successor, commit_url, limit):
+    """Keep the posted text and thread links, but retire the marker and bring each old row's Status and
+    Resolution up to `successor`, the state that replaces it.
+
+    A summary from before the Status column keeps its table as it was.
+    """
     visible = body.rsplit(STATE_MARKER, 1)[0]
     intro, table, rest = visible.partition(states.ISSUE_TABLE + "\n")
     if not table:
         return visible
-    rows, gap, history = rest.partition("\n\n")
-    header, separator = table.splitlines()
-    for commit in (f"[{head[:7]}]({commit_url}{head})", f"`{head[:7]}`"):
-        lines = [intro + header + " Verified fixed at |", separator + "---|"]
-        for row in rows.splitlines():
-            issue = re.match(r"\| \[?(F\d+)\b", row)
-            fixed = issue and outcomes.get(issue[1]) == "fixed"
-            lines.append(f"{row} {commit if fixed else '—'} |")
-        archive = "\n".join(lines) + gap + history
+    rows, after = [], rest.split("\n")
+    while after and after[0].startswith("|"):
+        rows.append(after.pop(0))
+    known = {finding["id"]: finding for finding in successor["findings"]}
+    for url in (commit_url, None):
+        lines = []
+        for row in rows:
+            # A title escapes its pipes, so only an unescaped pipe splits the cells.
+            cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", row)[1:-1]]
+            issue = re.match(r"\[?(F\d+)\b", cells[0]) if len(cells) == 5 else None
+            finding = issue and known.get(issue[1])
+            if finding:
+                cells[2], cells[4] = states.STATUS_NAMES[finding["state"]], states.resolution(successor, finding, url)
+            lines.append(f"| {' | '.join(cells)} |" if finding else row)
+        archive = intro + table + "".join(line + "\n" for line in lines) + "\n".join(after)
         if len(archive) <= limit:
             return archive
     return visible
 
 
 def archive_summary(adapter, summary, successor):
-    head = successor["gate"]["head"]
-    outcomes = {f["id"]: f["state"] for f in successor["findings"]}
-    body = archived_summary(summary["body"], outcomes, head, adapter.commit_url, adapter.comment_limit)
+    body = archived_summary(summary["body"], successor, adapter.commit_url, adapter.comment_limit)
     adapter.edit_comment(summary["id"], body)
 
 

@@ -201,11 +201,6 @@ def absorb(state, reported, matches, number):
     return new, count, again, lines, seen
 
 
-def seen_head(state, finding):
-    """Return the head of the last round that saw `finding`, or None once that round has left the history."""
-    return next((r["head"] for r in state["rounds"] if r["n"] == finding.get("lastSeen")), None)
-
-
 def since(repo, target, seen, base, head):
     """Return the regions of the PR diff that changed since the head `seen`, or None when `seen` cannot be read."""
     seen_base = merge_base(repo, target, seen) if seen and (commit(repo, seen) or fetch(repo, seen)) else None
@@ -267,7 +262,7 @@ def run_round(repo, target, state, options, runner, workdir):
     # A resolve is no ruling, but it says someone thinks the finding is done: a verifier looks once per head.
     threads = set((options.get("replies") or {}).get("resolved") or []) if not reasons else set()
     resolved = {f["id"] for f in state["findings"]
-                if f["state"] in states.OPEN_STATES and f["threadId"] in threads and seen_head(state, f) != head}
+                if f["state"] in states.OPEN_STATES and f["threadId"] in threads and states.seen_head(state, f) != head}
     full = "with --full" if options.get("full") else ruled["full"] and f"by {ruled['full']}"
     kind, why, changed, old = plan(repo, target, state, base, head, full, disputes, resolved)
     path = options.get("path") or settings["path"]
@@ -278,7 +273,7 @@ def run_round(repo, target, state, options, runner, workdir):
     lines = ruled["lines"] + lines
     due = recheck.due(state["findings"], changed["files"], disputes, resolved)
     # Read before `absorb` moves `lastSeen` of a finding reported again to this round, which has no head yet.
-    looked = {item["id"]: seen_head(state, item) for item in due}
+    looked = {item["id"]: states.seen_head(state, item) for item in due}
 
     prompt = None
     patch, known = Path(workdir) / PATCH_NAME, Path(workdir) / recheck.FILE_NAME
