@@ -1,4 +1,4 @@
-<!-- Partly adapted from mattpocock/skills 1.3.1, skills/engineering/code-review/SKILL.md (MIT). Changed: the Spec brief reworded for a defect-only finder, with a requirement coverage table and severity guidance. See THIRD_PARTY_NOTICES.md. -->
+<!-- Partly adapted from mattpocock/skills 1.3.2, skills/engineering/code-review/SKILL.md (MIT). Changed: the Spec brief reworded for a defect-only finder, with a requirement coverage table and severity guidance. See THIRD_PARTY_NOTICES.md. -->
 
 # Spec lens
 

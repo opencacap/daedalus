@@ -4,27 +4,29 @@ Choose this package if your team wants Matt Pocock's engineering workflow, Daeda
 
 ## Install the full workflow
 
-In Claude Code, add both marketplaces before installing the workflow. The installer resolves its four dependencies:
+In Claude Code, add the Daedalus marketplace before installing the workflow. The installer resolves its four dependencies:
 
 ```text
-/plugin marketplace add anthropics/claude-plugins-official
 /plugin marketplace add opencacap/daedalus
 /plugin install daedalus-team-workflow@daedalus
 ```
 
-For a shared Claude Code project, declare both sources in the project's `extraKnownMarketplaces` and enable `daedalus-team-workflow@daedalus` in `enabledPlugins`. In Codex, install each package explicitly:
+For a shared Claude Code project, declare the Daedalus source in the project's `extraKnownMarketplaces` and enable `daedalus-team-workflow@daedalus` in `enabledPlugins`. In Codex, install each package explicitly:
 
 ```sh
-codex plugin marketplace add anthropics/claude-plugins-official
 codex plugin marketplace add opencacap/daedalus
 codex plugin add daedalus-core@daedalus
-codex plugin add mattpocock-skills@claude-plugins-official
+codex plugin add mattpocock-skills@daedalus
 codex plugin add caveman@daedalus
 codex plugin add ponytail@daedalus
 codex plugin add daedalus-team-workflow@daedalus
 ```
 
-In Codex use `/hooks` to trust the team workflow, Caveman and Ponytail hooks. Core itself has no hook. If you previously installed a Caveman hook in `~/.codex/hooks.json` or either style plugin from its upstream marketplace, remove the duplicate installation so each hook runs only once. To use the team workflow with normal replies, set `CAVEMAN_DEFAULT_MODE=off` or `{"defaultMode":"off"}` in `~/.config/caveman/config.json`.
+When upgrading, disable the previous `mattpocock-skills@claude-plugins-official` installation in this workflow to avoid duplicate skills. Daedalus now pins Matt’s plugin directly.
+
+Claude Code may skip Caveman’s pnpm dependencies. Its reply-style hook runs with Node alone. The separate compression CLI is outside this workflow.
+
+In Codex use `/hooks` to trust the team workflow and Ponytail hooks. Caveman 5.1.0 declares skills in its Codex manifest. Use `$caveman` if it does not activate automatically. Core itself has no hook. If you previously installed a Caveman hook in `~/.codex/hooks.json` or either style plugin from its upstream marketplace, remove the duplicate installation so each hook runs only once. To use the team workflow with normal replies, set `CAVEMAN_DEFAULT_MODE=off` or `{"defaultMode":"off"}` in `~/.config/caveman/config.json`.
 
 ## Migrate from core 0.12
 

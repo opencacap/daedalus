@@ -57,7 +57,7 @@ Collect the paths that exist (use file search; do not read them yourself):
 
 - `CLAUDE.md` and `AGENTS.md` at the repo root and in every directory that holds a changed file.
 - `.claude/rules/**/*.md`: list them with `git ls-files --cached --others -- .claude/rules`, which also lists git-ignored files that file search may skip.
-- `CODING_STANDARDS.md`, `CONTRIBUTING.md`.
+- Search the repo for coding standards. Always include every `CODING_STANDARDS.md` and `CONTRIBUTING.md` found, including nested files.
 - ADRs: `**/adr/**/*.md` and `**/decisions/**/*.md`.
 
 Call this list `STANDARDS`. Pass these paths, not the contents, to sub-agents. Do not add ambient session or plugin policies to this list.

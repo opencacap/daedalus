@@ -22,14 +22,14 @@ Choose the helper for the surface that displays the name, not just the model pro
 
 | Host | Command to receive the rendered title on stdin | Prerequisite |
 | --- | --- | --- |
-| Local VS Code Agent Host (macOS/Linux) | `uv run --script "$scripts/rename_vscode_session.py" "$session_uri"` | VS Code CLI with `code agent ps --json` and `code agent endpoints`; uv (or Python 3.9+ with websockets 15.0.1) |
+| Local VS Code Agent Host (macOS/Linux) | `uv run --script "$scripts/rename_vscode_session.py" "$session_uri"` | VS Code CLI with `code agent ps --json` and `code agent endpoints`; uv (or Python 3.11+ with websockets 17.4) |
 | Codex outside VS Code Agent Host | `python3 "$helper" codex` | Python 3.8+, `codex` with app-server `thread/name/set`, and `CODEX_THREAD_ID` |
-| Claude Code | `python3 "$helper" claude` | A Python interpreter with `claude_agent_sdk.rename_session`, and `CLAUDE_CODE_SESSION_ID` |
+| Claude Code | `python3 "$helper" claude` | Python 3.10+ with `claude_agent_sdk.rename_session`, and `CLAUDE_CODE_SESSION_ID` |
 
 For VS Code Agent Host, get the current main session’s exact `ahp-session:/…` URI from `get_current_session` (the `session` field, not `openLink`). Use the VS Code row even if the provider is Codex or Claude. Do not derive this URI from a provider thread ID, the workspace path, the title or the first session in a list.
 
 The helper locates the editor, authenticates to its local socket, dispatches the [AHP title action](https://github.com/microsoft/agent-host-protocol/blob/main/types/channels-session/actions.ts), and checks the title in the editor’s session catalog. Keep discovery inside the helper: the endpoint inventory contains connection credentials. With websockets already installed, run the same script with Python instead of uv. If the URI or local transport is unavailable, report that the editor title was not changed. Do not use desktop automation or treat a provider-only rename as success.
 
-For Claude Code, check the chosen interpreter with `python3 -c 'from claude_agent_sdk import rename_session'`. If it lacks the SDK and uv is available, provision the optional dependency in uv's isolated environment with `uv run --no-project --isolated --with claude-agent-sdk==0.2.189 python -c 'from claude_agent_sdk import rename_session'`. Use the same uv command prefix followed by `python "$helper" claude` when naming a session. Keep this tooling out of application dependencies.
+For Claude Code, check the chosen interpreter with `python3 -c 'from claude_agent_sdk import rename_session'`. If it lacks the SDK and uv is available, provision the optional dependency in uv's isolated environment with `uv run --no-project --isolated --with claude-agent-sdk==0.2.205 python -c 'from claude_agent_sdk import rename_session'`. Use the same uv command prefix followed by `python "$helper" claude` when naming a session. Keep this tooling out of application dependencies.
 
 Codex reads the name back from the app-server. Claude Code persists the custom session title through the SDK. An already open sidebar may refresh later. If a prerequisite or the rename fails, report the error separately and continue the work.

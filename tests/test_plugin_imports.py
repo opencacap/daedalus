@@ -15,6 +15,21 @@ LAUNCHER = PLUGIN / 'skills/impeccable/scripts/impeccable'
 
 @unittest.skipUnless(os.name == 'posix', 'POSIX launcher integration')
 class ImpeccableLauncherTest(unittest.TestCase):
+    def test_engine_has_matching_checksums_for_every_target(self):
+        version = (LAUNCHER.parent / 'VERSION').read_text().strip()
+        targets = []
+        for line in (LAUNCHER.parent / 'engine-checksums.txt').read_text().splitlines():
+            if not line or line.startswith('#'):
+                continue
+            release, asset, digest = line.split()
+            self.assertEqual(release, version)
+            self.assertRegex(digest, r'^[0-9a-f]{64}$')
+            targets.append(asset)
+        self.assertCountEqual(targets, [
+            'impeccable-darwin-arm64', 'impeccable-darwin-x64',
+            'impeccable-linux-arm64', 'impeccable-linux-x64', 'impeccable-windows-x64.exe',
+        ])
+
     def test_apply_policy_arguments_and_exit_status_reach_engine(self):
         with tempfile.TemporaryDirectory(prefix='impeccable test ') as directory:
             engine = Path(directory) / 'fake engine'

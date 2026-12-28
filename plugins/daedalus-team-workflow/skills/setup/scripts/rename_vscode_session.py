@@ -1,6 +1,6 @@
 # /// script
-# requires-python = ">=3.9"
-# dependencies = ["websockets==15.0.1"]
+# requires-python = ">=3.11"
+# dependencies = ["websockets==17.4"]
 # ///
 """Rename one local VS Code editor session using its Agent Host Protocol URI."""
 

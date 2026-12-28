@@ -1,7 +1,7 @@
 # Profile cho blog, bài viết cá nhân, nội dung công việc và marketing
 
-Chỉ tra file này khi có nghi vấn sáo ngữ, nhịp, xưng hô hoặc ngữ vực đúng họ blog/chat/marketing.
-Core sở hữu tuyến đọc và quyền sửa; B1–B17 là nội dung canonical của các lỗi phụ thuộc thể loại.
+Chỉ tra file này khi có nghi vấn sáo ngữ, nhịp, xưng hô hoặc ngữ vực đúng họ blog/chat/marketing, hoặc khi viết, sửa lời nhận xét một tài liệu (B4, B18).
+Core sở hữu tuyến đọc và quyền sửa; B1–B18 là nội dung canonical của các lỗi phụ thuộc thể loại.
 Đọc đúng mục cùng Không flag, không bắt đọc mọi B hoặc resolver/card chỉ vì đã mở catalog.
 Giữ giọng ổn định, tiểu từ phù hợp và thuật ngữ cộng đồng thật; không tự thêm cá tính hoặc CTA.
 
@@ -34,10 +34,10 @@ Chỉ khi mục đích/người đọc mâu thuẫn hoặc pha chức năng mớ
 
 ### B4. Kết bài lạc quan sáo rỗng
 
-**Dấu hiệu:** *hứa hẹn sẽ, tin rằng trong thời gian tới, mở ra tương lai tươi sáng, hướng tới một tương lai bền vững, tiếp tục gặt hái nhiều thành công, sẽ còn tiến xa hơn nữa, cùng chung tay, chắc chắn sẽ mang lại, là bước đi đúng đắn, xứng đáng để bạn trải nghiệm, còn chần chừ gì nữa, Tóm lại, Tựu trung lại, Hy vọng bài viết hữu ích*.
+**Dấu hiệu:** *hứa hẹn sẽ, tin rằng trong thời gian tới, mở ra tương lai tươi sáng, hướng tới một tương lai bền vững, tiếp tục gặt hái nhiều thành công, sẽ còn tiến xa hơn nữa, cùng chung tay, chắc chắn sẽ mang lại, là bước đi đúng đắn, xứng đáng để bạn trải nghiệm, còn chần chừ gì nữa, Tóm lại, Tựu trung lại, Hy vọng bài viết hữu ích*. Trong lời nhận xét, dấu hiệu là câu cuối chỉ nhắc lại nhận định vừa nêu, như *Đây là một hạn chế của bài viết*.
 **Vì sao:** câu kết loại này thường chỉ khép bài cho đủ hình thức. Nó không nêu được điều gì có thể kiểm chứng, người chịu trách nhiệm hoặc bước tiếp theo.
-**Sửa:** chỉ bỏ phần kết lặp nghĩa hoặc lời dẫn không mang ý riêng. Ví dụ giả lập có đủ ngữ cảnh: *"Kế hoạch năm sau là mở thêm 12 cửa hàng, nhưng ban điều hành chưa chốt nguồn vốn. Tóm lại, đó là kế hoạch mở cửa hàng của năm sau."* → *"Kế hoạch năm sau là mở thêm 12 cửa hàng, nhưng ban điều hành chưa chốt nguồn vốn."* Lời hy vọng hoặc dự đoán riêng vẫn mang thái độ/mức chắc chắn; không xóa chỉ vì chung chung, không tự thay bằng kế hoạch mới.
-**Không flag:** câu kết nêu kế hoạch cụ thể có mốc, số, hoặc người chịu trách nhiệm. Thư chúc mừng, diễn văn khai mạc, thông điệp đầu năm, ở đó lời chúc là chức năng chính. Luận văn và báo cáo có mục kết luận theo quy ước.
+**Sửa:** chỉ bỏ phần kết lặp nghĩa hoặc lời dẫn không mang ý riêng. Ví dụ giả lập có đủ ngữ cảnh: *"Kế hoạch năm sau là mở thêm 12 cửa hàng, nhưng ban điều hành chưa chốt nguồn vốn. Tóm lại, đó là kế hoạch mở cửa hàng của năm sau."* → *"Kế hoạch năm sau là mở thêm 12 cửa hàng, nhưng ban điều hành chưa chốt nguồn vốn."* Lời hy vọng hoặc dự đoán riêng vẫn mang thái độ/mức chắc chắn; không xóa chỉ vì chung chung, không tự thay bằng kế hoạch mới. Với lời nhận xét: *"Điểm yếu của bài là phần so sánh giá chưa nêu nguồn số liệu. Đây là một hạn chế của bài viết."* → *"Điểm yếu của bài là phần so sánh giá chưa nêu nguồn số liệu."*
+**Không flag:** câu kết nêu kế hoạch cụ thể có mốc, số, hoặc người chịu trách nhiệm. Câu cuối của lời nhận xét có thêm dữ kiện, lý do, hệ quả, lời đề nghị, mức đánh giá, quyết định, hoặc cố ý nhắc lại để nhấn mạnh (*Tôi nhắc lại: …*). Thư chúc mừng, diễn văn khai mạc, thông điệp đầu năm, ở đó lời chúc là chức năng chính. Luận văn và báo cáo có mục kết luận theo quy ước.
 
 ### B5. Song hành phủ định "không chỉ... mà còn"
 
@@ -119,7 +119,7 @@ B5 chỉ xử lý khuôn song hành nâng giọng hoặc lặp ý. Nếu câu đ
 
 **Dấu hiệu:** ba đại từ *chúng ta*, *bạn*, *chúng tôi* xuất hiện trong cùng một đoạn ngắn mà không có quan hệ xã hội nào giải thích được. *Bạn* dùng ở chỗ tiếng Việt thật sẽ dùng anh / chị / em / quý khách. *Chúng ta* theo nghĩa "người ta nói chung", không thực sự bao gồm người đọc. Hoặc toàn văn bản không có đại từ nào trong khi nội dung rõ ràng là một người nói với một người.
 **Vì sao:** tiếng Việt chọn cách xưng hô theo tuổi, vai vế và mức độ thân sơ. Khi không có thông tin về quan hệ, LLM dễ né bằng *bạn, chúng ta, chúng tôi*, bỏ hẳn đại từ hoặc đổi cách gọi giữa chừng.
-**Sửa:** xác định ai nói với ai và chức năng từng đại từ: kể việc của mình, chỉ người đọc làm hoặc cùng người đọc quan sát. Một bài có thể dùng *tôi/mình*, *bạn* và *ta/chúng ta* ở các chức năng khác nhau; chỉ sửa chỗ lệch quan hệ hoặc không rõ tham chiếu. Giữ *chúng ta* cho hành động/góc nhìn chung thật; bỏ chủ ngữ khái quát chỉ khi vẫn giữ đúng chủ thể và phạm vi. Không chuẩn hóa toàn bài về một cặp chỉ để nhất quán hình thức.
+**Sửa:** xác định ai nói với ai và chức năng từng đại từ: kể việc của mình, chỉ người đọc làm hoặc cùng người đọc quan sát. Một bài có thể dùng *tôi/mình*, *bạn* và *ta/chúng ta* ở các chức năng khác nhau; chỉ sửa chỗ lệch quan hệ hoặc không rõ tham chiếu. Giữ *chúng ta* cho hành động/góc nhìn chung thật; bỏ chủ ngữ khái quát chỉ khi vẫn giữ đúng chủ thể và phạm vi. Không chuẩn hóa toàn bài về một cặp chỉ để nhất quán hình thức. Cặp xưng hô đã đúng nhưng gán sai người nói, người nghe hoặc người làm thì thuộc V26.
 **Không flag:** đây là chỗ rủi ro cao nhất của cả skill. **Không được suy đoán tuổi tác hay vai vế để áp xưng hô.** Ngữ cảnh không cho biết quan hệ thì giữ nguyên và ghi chú cho người dùng tự chọn. Đổi *bạn* thành *em* khi không biết vai vế có thể xúc phạm người nhận. Tài liệu hướng dẫn, UX copy, giáo trình, quảng cáo đại chúng dùng *bạn* là quy ước hợp lệ. Bài học thuật dùng *chúng tôi* cho nhóm tác giả là đúng chuẩn. `Bạn chọn tệp. Sau đó chúng ta cùng xem kết quả.` có hai chức năng hợp lệ; mẫu đúng phạm vi hỗ trợ cách dùng này không tạo đồng thuận giả.
 
 ### B16. Giả thân mật
@@ -135,6 +135,13 @@ B5 chỉ xử lý khuôn song hành nâng giọng hoặc lặp ý. Nếu câu đ
 **Vì sao:** LLM có thể chọn giọng cho từng câu riêng lẻ nên độ trang trọng dao động trong cùng một đoạn. Người viết cũng trộn các lớp giọng, nhưng thường làm vậy ở chỗ chuyển ý hoặc để tạo hiệu ứng có thể nhận ra.
 **Sửa:** xác định người đọc và mức độ trang trọng chính của văn bản. Chỉ sửa những câu lệch khỏi lựa chọn đó mà không có chức năng riêng.
 **Không flag:** không chuẩn hoá giọng Nam Bộ, giọng Trung hoặc cách nói của một cộng đồng thành giọng Bắc theo lối báo chí. Giữ chỗ đổi giọng có chủ ý và văn bản nội bộ suồng sã nhưng nhất quán. Ưu tiên mẫu văn và hồ sơ cá nhân của đúng người dùng.
+
+### B18. Nhận xét chỉ vị trí quá chi tiết
+
+**Dấu hiệu:** nhận xét, bình luận hoặc phân tích bằng văn xuôi về một tài liệu có sẵn gọi nội dung bằng địa chỉ của nó: *mục 4.2*, *mục “Kế hoạch nhân sự”*, *gạch đầu dòng thứ ba*, *Bảng 2*, *trang 8*, trong khi câu có thể nói thẳng nội dung ấy.
+**Vì sao:** người đọc phải lật lại tài liệu mới biết câu đang nói về điều gì. Người viết nhận xét đôi khi có nhắc một phần lớn, nhưng không thường xuyên và không chỉ sát đến vậy (quan sát của người bản ngữ, chưa đo).
+**Sửa:** nêu thẳng nội dung thay cho vị trí, giữ đủ dữ kiện, con số, quan hệ và mức chắc chắn; không đổi sang một vị trí khác, không thêm kết luận. *"Về đơn nội thành, mục 3.2 ghi giao trong 2 ngày, còn mục 4.1 lại ghi 3 ngày."* → *"Tài liệu có chỗ ghi đơn nội thành giao trong 2 ngày, có chỗ lại ghi 3 ngày."* Không biết vị trí đó chứa gì thì giữ nguyên, không đoán.
+**Không flag:** người đọc cần vị trí để tìm, mở, tra, đối chiếu hoặc sửa bản gốc, như góp ý hợp đồng, văn bản pháp lý, review code, phản biện học thuật, bảng bằng chứng, trích dẫn nguồn, danh sách chỗ cần sửa; bỏ vị trí thì không còn phân biệt được hai nội dung; thỉnh thoảng nhắc một phần lớn (*phần 2*, *phần mở đầu*); câu đang bàn về chính vị trí hay thứ tự (*mục 3 nên đứng trước mục 2*); số là tên gọi (*Sprint 2*, *phiên bản 4.2*); trích dẫn nguyên văn; người dùng yêu cầu chỉ rõ vị trí.
 
 ---
 

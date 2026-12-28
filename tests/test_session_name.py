@@ -33,11 +33,15 @@ class SessionNameTest(unittest.TestCase):
 
     def test_marketplace_can_install_the_complete_workflow(self):
         marketplace = json.loads((PLUGINS.parent / '.claude-plugin/marketplace.json').read_text())
-        entry = next(p for p in marketplace['plugins'] if p['name'] == TEAM.name)
+        entries = {p['name']: p for p in marketplace['plugins']}
+        for name in ('caveman', 'ponytail', 'mattpocock-skills'):
+            with self.subTest(name=name):
+                self.assertRegex(entries[name]['source']['sha'], r'^[a-f0-9]{40}$')
+        entry = entries[TEAM.name]
         package = PLUGINS.parent / entry['source']
         manifest = json.loads((package / '.claude-plugin/plugin.json').read_text())
         self.assertCountEqual(manifest['dependencies'], [
-            'daedalus-core', 'mattpocock-skills@claude-plugins-official', 'caveman', 'ponytail',
+            'daedalus-core', 'mattpocock-skills', 'caveman', 'ponytail',
         ])
 
     def test_session_start_points_workflows_to_the_installed_naming_guide(self):

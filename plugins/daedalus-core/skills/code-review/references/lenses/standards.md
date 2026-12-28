@@ -1,4 +1,4 @@
-<!-- Partly adapted from mattpocock/skills 1.3.1, skills/engineering/code-review/SKILL.md (MIT). Changed: the Standards brief and the smell baseline reworded for a defect-only finder, with rule citations and a severity cap. See THIRD_PARTY_NOTICES.md. -->
+<!-- Partly adapted from mattpocock/skills 1.3.2, skills/engineering/code-review/SKILL.md (MIT). Changed: the Standards brief and the smell baseline reworded for a defect-only finder, with rule citations and a severity cap. See THIRD_PARTY_NOTICES.md. -->
 
 # Standards lens
 
