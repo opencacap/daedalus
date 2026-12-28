@@ -76,7 +76,7 @@ class FullRoundTest(RoundCase):
         marker = re.search(r"<!-- daedalus-land:state v1 (\S+) -->", body)
         self.assertEqual(json.loads(gzip.decompress(base64.b64decode(marker[1]))), first.state)
         self.assertIn("## AI Quality Gate: Passed\n\n> [!TIP]\n> **No blocking issues**, 1 open issue.", body)
-        self.assertIn("| F1 | Low | Something is wrong |", body)
+        self.assertIn("| F1 | Low | Open | Something is wrong | — |", body)
 
     def test_the_state_comment_body_is_accepted_as_the_next_state_file(self):
         self.push(**{"src/app.py": numbered(21)})

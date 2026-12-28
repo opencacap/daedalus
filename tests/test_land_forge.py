@@ -19,6 +19,7 @@ from land_forge_fakes import FAKES
 
 sys.path.insert(0, str(DRIVER.parent))
 from daedalus_land import forge, publish  # noqa: E402
+from daedalus_land import state as states  # noqa: E402
 from daedalus_land.gitio import Stop  # noqa: E402
 
 ADDED = "def add(a, b):\n    return a - b\n"  # lines 21 and 22 of src/app.py, which the PR adds
@@ -170,29 +171,97 @@ class DryRunSuite:
         self.assertNotIn(self.fake.token, done.stderr + done.stdout)
 
 
+def summary_state(*findings, rulings=()):
+    """A state after two rounds: round 1 posted `findings`, and round 2 reviewed `bbbbbbb`."""
+    rounds = [{"n": n, "head": head * 40, "kind": kind, "complete": True, "posted": posted,
+               "outside": {"known": 0, "new": 0}, "cost": 1.0}
+              for n, head, kind, posted in ((1, "a", "full", [f["id"] for f in findings]), (2, "b", "delta", []))]
+    return {**states.new_state(), "revision": 2, "identity": "bot", "rounds": rounds, "rulings": list(rulings),
+            "findings": [{"severity": "L", "state": "open", "lastSeen": 1, "commentId": None, "threadId": None,
+                          "claim": "A claim.", **f} for f in findings]}
+
+
+def summary_gate(state="pass"):
+    return {"state": state, "head": "b" * 40, "blocking": [], "reasons": [], "details": []}
+
+
 class SummaryTest(unittest.TestCase):
+    def table(self, body):
+        start = body.index(states.ISSUE_TABLE)
+        return body[start:body.index("\n\n", start)]
+
+    def test_every_round_has_the_same_issue_table_even_with_no_finding(self):
+        for state, gate in ((summary_state(), summary_gate()),
+                            (summary_state({"id": "F1", "severity": "H", "title": "Bad"}), summary_gate("blocked"))):
+            with self.subTest(gate=gate["state"]):
+                body = states.comment_body(state, gate)
+
+                self.assertTrue(self.table(body).startswith(
+                    "| Issue | Severity | Status | What is wrong | Resolution |\n|---|---|---|---|---|"))
+
+    def test_the_table_lists_open_findings_first_then_closed_ones_with_their_resolution(self):
+        state = summary_state(
+            {"id": "F1", "severity": "M", "state": "fixed", "lastSeen": 2, "title": "Fixed one"},
+            {"id": "F2", "severity": "M", "state": "accept", "title": "Accepted one"},
+            {"id": "F3", "severity": "L", "title": "Open | one"},
+            {"id": "F4", "severity": "H", "state": "fixed", "lastSeen": 0, "title": "Fixed long ago"},
+            rulings=[{"findingId": "F2", "kind": "accept", "reason": "a known limit | for now", "user": "alice"}])
+
+        rows = self.table(states.comment_body(state, summary_gate(), commit_url="https://example.org/commit/"))
+
+        self.assertEqual(rows.splitlines()[2:], [
+            "| F3 | Low | Open | Open \\| one | — |",
+            "| F4 | **High** | Fixed | Fixed long ago | — |",
+            "| F1 | Medium | Fixed | Fixed one | Verified at [bbbbbbb](https://example.org/commit/" + "b" * 40 + ") |",
+            "| F2 | Medium | Accepted | Accepted one | By alice: a known limit \\| for now |",
+        ])
+
+    def test_a_head_that_is_not_a_sha_never_becomes_a_link(self):
+        state = summary_state({"id": "F1", "state": "fixed", "lastSeen": 2, "title": "A"})
+        state["rounds"][1]["head"] = "b" * 40 + ") [click](https://evil.example"
+
+        body = states.comment_body(state, summary_gate(), commit_url="https://example.org/commit/")
+
+        self.assertIn("| F1 | Low | Fixed | A | — |", body)
+        self.assertNotIn("evil.example)", body.rsplit(states.STATE_MARKER, 1)[0].split("<details>")[0])
+
+    def test_without_a_commit_url_the_verified_head_is_plain(self):
+        state = summary_state({"id": "F1", "state": "fixed", "lastSeen": 2, "title": "A"})
+
+        self.assertIn("| F1 | Low | Fixed | A | Verified at `bbbbbbb` |", states.comment_body(state, summary_gate()))
+
+    def test_the_previous_table_takes_the_new_status_and_resolution(self):
+        before = summary_state({"id": "F1", "title": "A | B"}, {"id": "F2", "title": "See F1"}, {"id": "F3", "title": "Other"})
+        body = states.comment_body(before, summary_gate()).replace("| F2 |", "| [F2](https://example.org) |")
+        after = summary_state({"id": "F1", "state": "fixed", "lastSeen": 2, "title": "A | B"}, {"id": "F2", "title": "See F1"},
+                              {"id": "F3", "state": "accept", "title": "Other"},
+                              rulings=[{"findingId": "F3", "kind": "accept", "reason": "fine", "user": "bob"}])
+
+        archive = publish.archived_summary(body, after, "https://example.org/commit/", 10000)
+
+        self.assertIn("| F1 | Low | Fixed | A \\| B | Verified at [bbbbbbb](https://example.org/commit/" + "b" * 40 + ") |", archive)
+        self.assertIn("| [F2](https://example.org) | Low | Open | See F1 | — |", archive)
+        self.assertIn("| F3 | Low | Accepted | Other | By bob: fine |", archive)
+        self.assertNotIn(states.STATE_MARKER, archive)
+        self.assertTrue(archive.rstrip().endswith("</details>"))
+
     def test_a_large_archive_keeps_the_short_sha_when_links_do_not_fit(self):
-        body = "| Issue | Severity | What is wrong |\n|---|---|---|\n| F1 | Low | A |\n\nHistory"
-        head = "abcdef0123456789"
+        before = summary_state({"id": "F1", "title": "A"})
+        after = summary_state({"id": "F1", "state": "fixed", "lastSeen": 2, "title": "A"})
+        body = states.comment_body(before, summary_gate())
+        plain = publish.archived_summary(body, after, None, 10000)
 
-        archive = publish.archived_summary(body, {"F1": "fixed"}, head, "https://example.org/commit/", 120)
+        archive = publish.archived_summary(body, after, "https://example.org/commit/", len(plain))
 
-        self.assertIn("| A | `abcdef0` |", archive)
-        self.assertLessEqual(len(archive), 120)
+        self.assertEqual(archive, plain)
+        self.assertIn("| F1 | Low | Fixed | A | Verified at `bbbbbbb` |", archive)
 
-    def test_only_verified_fixes_get_a_commit_in_the_previous_table(self):
-        body = ("Round 1 reviewed the whole PR.\n\n| Issue | Severity | What is wrong |\n|---|---|---|\n"
-                "| F1 | Low | A \\| B |\n| [F2](https://example.org) | Low | See F1 |\n"
-                "| F3 | Low | Other |\n\nHistory\n<!-- daedalus-land:state v1 ... -->")
+    def test_a_summary_from_before_the_status_column_keeps_its_table(self):
+        body = "| Issue | Severity | What is wrong |\n|---|---|---|\n| F1 | Low | A |\n\nHistory\n<!-- daedalus-land:state v1 x -->"
+        after = summary_state({"id": "F1", "state": "fixed", "lastSeen": 2, "title": "A"})
 
-        archive = publish.archived_summary(body, {"F1": "fixed", "F2": "open", "F3": "accept"},
-                                           "abcdef0", "https://example.org/commit/", 1000)
-
-        self.assertIn("| Verified fixed at |\n|---|---|---|---|\n", archive)
-        self.assertIn("| F1 | Low | A \\| B | [abcdef0](https://example.org/commit/abcdef0) |", archive)
-        self.assertIn("| [F2](https://example.org) | Low | See F1 | — |", archive)
-        self.assertIn("| F3 | Low | Other | — |", archive)
-        self.assertTrue(archive.endswith("History\n"))
+        self.assertEqual(publish.archived_summary(body, after, "https://example.org/commit/", 10000),
+                         "| Issue | Severity | What is wrong |\n|---|---|---|\n| F1 | Low | A |\n\nHistory\n")
 
 
 class PublishSuite:
@@ -413,9 +482,9 @@ class PublishSuite:
         self.assertEqual(first, f"**F1 (H)** — fixed at {head[:7]}")
         self.assertIn("<!-- daedalus-land:F1 -->\n\nThe operands are swapped.", rest)
         self.assertEqual(self.fake.writes[3:], ["edit", "state", "note", "status"])
-        self.assertIn(f"add subtracts | [{head[:7]}](", previous["body"])
+        self.assertIn(f"| Fixed | add subtracts | Verified at [{head[:7]}](", previous["body"])
         self.assertIn(f"/commit/{head})", previous["body"])
-        self.assertNotIn("| [F1]", self.fake.state_body)
+        self.assertIn(f"| Fixed | add subtracts | Verified at [{head[:7]}](", self.fake.state_body)
         self.assertIn("No open issues", self.fake.state_body)
         self.assertEqual(self.fake.statuses[-1][1:], ("passing", "pass: 0 blocking, 0 non-blocking open"))
 

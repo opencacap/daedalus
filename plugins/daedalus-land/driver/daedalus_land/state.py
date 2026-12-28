@@ -10,7 +10,7 @@ import re
 import zlib
 from pathlib import Path
 
-from .gitio import Stop
+from .gitio import SHA, Stop
 
 VERSION = 1
 STATE_MARKER = "<!-- daedalus-land:state"
@@ -198,15 +198,48 @@ def headline(gate, still_open):
     return f"**No open issues** on `{head}`."
 
 
-ISSUE_TABLE = "| Issue | Severity | What is wrong |\n|---|---|---|"
+ISSUE_TABLE = "| Issue | Severity | Status | What is wrong | Resolution |\n|---|---|---|---|---|"
+STATUS_NAMES = {"open": "Open", "cannot tell": "Cannot tell", "withdrawal proposed": "Withdrawal proposed",
+                "fixed": "Fixed", "code removed": "Code removed", "withdrawn": "Withdrawn",
+                "accept": "Accepted", "defer": "Deferred", "dismiss": "Dismissed"}
 
 
-def comment_body(state, gate, notes=(), post=None):
-    """Return the state comment: the verdict, what the round reviewed, the open issues, the round history, and
-    the marker.
+def seen_head(state, finding):
+    """Return the head of the last round that saw `finding`, or None once that round has left the history."""
+    return next((r["head"] for r in state["rounds"] if r["n"] == finding.get("lastSeen")), None)
+
+
+def resolution(state, finding, commit_url=None):
+    """A finding's Resolution cell: the reviewed head that verified its fix, or who ruled on it and why.
+
+    A fixed finding was last seen in the round that verified the fix. Once that round has left the history,
+    and for every other state, the cell is a dash. The state may come from an untrusted dry-run directory, so a
+    head that is not a full SHA never goes into a link.
+    """
+    head = seen_head(state, finding)
+    if finding["state"] == "fixed" and isinstance(head, str) and SHA.fullmatch(head):
+        return f"Verified at [{head[:7]}]({commit_url}{head})" if commit_url else f"Verified at `{head[:7]}`"
+    ruling = next((r for r in reversed(state["rulings"]) if r["findingId"] == finding["id"]), None)
+    if finding["state"] in RULINGS and ruling and ruling["kind"] == finding["state"]:
+        return f"By {ruling['user']}: {ruling['reason']}".replace("|", "\\|")
+    return "—"
+
+
+def issue_row(state, finding, commit_url=None):
+    return (f"| {finding['id']} | {SEVERITY_NAMES[finding['severity']]} | {STATUS_NAMES[finding['state']]} | "
+            f"{title_of(finding)} | {resolution(state, finding, commit_url)} |")
+
+
+def comment_body(state, gate, notes=(), post=None, commit_url=None):
+    """Return the state comment: the verdict, what the round reviewed, every posted finding, the round history,
+    and the marker.
 
     `post` is the `post` section of the config. Its icon and its badge go on a line of their own above the
-    verdict, so that nothing else in the comment is read as part of a URL.
+    verdict, so that nothing else in the comment is read as part of a URL. `commit_url`, the forge's URL prefix
+    for a commit, links the head that verified a fix; without it the head is plain text.
+
+    The issue table is there in every round, with the same columns: open findings first, then closed ones, each
+    by severity. Only its rows change.
     """
     rounds, post = state["rounds"], post or {}
     images = [f'<img src="{post["iconUrl"]}" alt="" height="20">'] if post.get("iconUrl") else []
@@ -227,9 +260,9 @@ def comment_body(state, gate, notes=(), post=None):
     lines += ["", overview, ""]
     others = [note for note in notes if not note.startswith(SPEC_NOTE)]
     lines += [f"- {note}" for note in others] + ([""] if others else [])
-    if still_open:
-        lines.append(ISSUE_TABLE)
-        lines += [f"| {f['id']} | {SEVERITY_NAMES[f['severity']]} | {title_of(f)} |" for f in still_open] + [""]
+    findings = sorted(state["findings"], key=lambda f: (f["state"] not in OPEN_STATES, SEVERITIES.index(f["severity"]),
+                                                       int(f["id"][1:])))
+    lines += [ISSUE_TABLE] + [issue_row(state, f, commit_url) for f in findings] + [""]
     lines += ["<details><summary>Round history</summary>", ""]
     lines += [f"Rounds 1 to {rounds[0]['n'] - 1} are no longer kept.", ""] if rounds[0]["n"] > 1 else []
     lines += ["| Round | Review | Head | Result | Cost |", "|---|---|---|---|---|"]
